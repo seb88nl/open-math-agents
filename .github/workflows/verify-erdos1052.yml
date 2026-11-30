@@ -1,0 +1,90 @@
+name: Check the six-case proof against parent 105418
+on:
+  push:
+    branches: [verify-erdos1052-parent-d744b1c]
+    paths: [.github/workflows/verify-erdos1052.yml]
+permissions: {}
+jobs:
+  check:
+    if: github.repository == 'seb88nl/open-math-agents' && github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      PARENT_SHA: d744b1c1966250cc69ea2b03d6a06d7e1cbd0ac2
+      PROOF_SHA: 7718d4727bd4e05d47a5619eef4d19c6cf473b88
+      PROOF: proofs/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.H1.lean
+      LEAN_NUM_THREADS: '1'
+    steps:
+      - name: Fetch the exact upstream sources and child proof
+        shell: bash
+        run: |
+          set -euo pipefail
+          git init -q oma
+          cd oma
+          git remote add origin https://github.com/lefttosolve2/open-math-agents.git
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin refs/pull/105418/head
+          test "$(git rev-parse FETCH_HEAD)" = "$PARENT_SHA"
+          git sparse-checkout init --no-cone
+          git sparse-checkout set --no-cone --stdin <<'PATHS'
+          /tools/
+          /data/
+          /reductions/Erdos1052.erdos_1052.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.lean
+          PATHS
+          git checkout -q --detach "$PARENT_SHA"
+          mkdir -p proofs
+          curl -fsSL --retry 3 "https://raw.githubusercontent.com/seb88nl/open-math-agents/$PROOF_SHA/$PROOF" -o "$PROOF"
+          test "$(git hash-object "$PROOF")" = 17bda702891352b8d5e46c4ad1a951d2fbab4543
+          git diff --exit-code HEAD -- tools reductions
+      - name: Prepare the pinned Lean environment
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y elan
+          pin=$(python3 -c 'import json; print(json.load(open("oma/data/catalog.json"))["meta"]["upstreamCommit"])')
+          git init -q fc
+          git -C fc fetch -q --depth=1 https://github.com/google-deepmind/formal-conjectures.git "$pin"
+          git -C fc checkout -q --detach FETCH_HEAD
+          test "$(git -C fc rev-parse HEAD)" = "$pin"
+          echo "OMA_FC=$GITHUB_WORKSPACE/fc" >> "$GITHUB_ENV"
+          cd fc
+          lake exe cache get
+          lake build FormalConjectures.ErdosProblems.«1052»
+      - name: Compile every reduction from its original source
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import re, shutil
+          folder = Path('fc/OMAReductions')
+          folder.mkdir(exist_ok=True)
+          sources = list(Path('oma/reductions').glob('*.lean'))
+          assert len(sources) == 10
+          for source in sources:
+              module = 'R_' + re.sub(r'[^A-Za-z0-9]', '_', source.stem)
+              shutil.copyfile(source, folder / (module + '.lean'))
+          PY
+          printf '\n[[lean_lib]]\nname = "OMAReductions"\nglobs = ["OMAReductions.+"]\n' >> fc/lakefile.toml
+          module=$(sed -n '1s/^import //p' "oma/$PROOF")
+          cd fc
+          lake build "$module"
+      - name: Run the unchanged checker and record its verdict
+        shell: bash
+        working-directory: oma
+        run: |
+          set -euo pipefail
+          rc=0
+          bash tools/check.sh "$PROOF" verdict.json || rc=$?
+          cat verdict.json
+          cat verdict.json >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
