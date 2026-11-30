@@ -8,7 +8,7 @@ jobs:
   check:
     if: github.repository == 'seb88nl/open-math-agents' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 80
     env:
       PARENT_SHA: d744b1c1966250cc69ea2b03d6a06d7e1cbd0ac2
       PROOF_SHA: 7718d4727bd4e05d47a5619eef4d19c6cf473b88
@@ -59,25 +59,69 @@ jobs:
           cd fc
           lake exe cache get
           lake build FormalConjectures.ErdosProblems.«1052»
-      - name: Compile every reduction from its original source
+      - name: Reserve disk-backed memory on this free runner
+        shell: bash
+        run: |
+          set -euo pipefail
+          free -h
+          df -h . /mnt
+          # Keep at least 6 GiB of disk free for the build. Swap exists only on this VM.
+          avail=$(df -B1 --output=avail /mnt | tail -1)
+          gib=$((1024 * 1024 * 1024))
+          size=$((avail / gib - 6))
+          if (( size > 18 )); then size=18; fi
+          if (( size >= 4 )); then
+            sudo install -m 600 /dev/null /mnt/lean-verify.swap
+            sudo fallocate -l "${size}G" /mnt/lean-verify.swap
+            sudo mkswap /mnt/lean-verify.swap
+            sudo swapon /mnt/lean-verify.swap
+          fi
+          swapon --show
+      - name: Stage all ten original files and compile the first six
         shell: bash
         run: |
           set -euo pipefail
           python3 - <<'PY'
           from pathlib import Path
-          import re, shutil
+          import os, re, shutil
           folder = Path('fc/OMAReductions')
           folder.mkdir(exist_ok=True)
           sources = list(Path('oma/reductions').glob('*.lean'))
           assert len(sources) == 10
-          for source in sources:
+          modules = []
+          for source in sorted(sources, key=lambda p: len(p.stem)):
               module = 'R_' + re.sub(r'[^A-Za-z0-9]', '_', source.stem)
               shutil.copyfile(source, folder / (module + '.lean'))
+              modules.append('OMAReductions.' + module)
+          (Path(os.environ['RUNNER_TEMP']) / 'reduction-list').write_text('\n'.join(modules) + '\n')
           PY
           printf '\n[[lean_lib]]\nname = "OMAReductions"\nglobs = ["OMAReductions.+"]\n' >> fc/lakefile.toml
-          module=$(sed -n '1s/^import //p' "oma/$PROOF")
           cd fc
+          module=$(sed -n '6p' "$RUNNER_TEMP/reduction-list")
           lake build "$module"
+      - name: Build the original seventh reduction with memory reserved for the runner
+        shell: bash
+        working-directory: fc
+        timeout-minutes: 35
+        run: |
+          set -euo pipefail
+          module=$(sed -n '7p' "$RUNNER_TEMP/reduction-list")
+          echo "Building $module"
+          # Constrain only the compiler. Leave memory and CPU available to GitHub.
+          sudo systemd-run --wait --pipe --collect --unit=lean-seven \
+            --uid="$(id -un)" --working-directory="$PWD" \
+            --property=RuntimeMaxSec=1900 --property=MemoryHigh=72% --property=MemoryMax=83% --property=CPUQuota=180% \
+            --setenv="HOME=$HOME" --setenv="PATH=$PATH" --setenv=LEAN_NUM_THREADS=1 \
+            /usr/bin/time -v "$(command -v lake)" build "$module"
+      - name: Build the last three original reductions
+        shell: bash
+        working-directory: fc
+        run: |
+          set -euo pipefail
+          while read -r module; do
+            echo "Building $module"
+            lake build "$module"
+          done < <(tail -3 "$RUNNER_TEMP/reduction-list")
       - name: Run the unchanged checker and record its verdict
         shell: bash
         working-directory: oma
