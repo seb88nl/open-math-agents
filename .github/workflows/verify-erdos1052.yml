@@ -8,7 +8,7 @@ jobs:
   check:
     if: github.repository == 'seb88nl/open-math-agents' && github.event.repository.private == false
     runs-on: ubuntu-24.04
-    timeout-minutes: 80
+    timeout-minutes: 190
     env:
       PARENT_SHA: d744b1c1966250cc69ea2b03d6a06d7e1cbd0ac2
       PROOF_SHA: 7718d4727bd4e05d47a5619eef4d19c6cf473b88
@@ -76,6 +76,13 @@ jobs:
             sudo mkswap /mnt/lean-verify.swap
             sudo swapon /mnt/lean-verify.swap
           fi
+          # Keep frequently used swap pages compressed in RAM when the kernel supports it.
+          # Disk swap remains available if the pool is full or cannot be enabled.
+          if [[ -w /sys/module/zswap/parameters/enabled ]] || sudo test -w /sys/module/zswap/parameters/enabled; then
+            printf '25' | sudo tee /sys/module/zswap/parameters/max_pool_percent || true
+            printf 'Y' | sudo tee /sys/module/zswap/parameters/enabled || true
+            cat /sys/module/zswap/parameters/{enabled,max_pool_percent,compressor}
+          fi
           swapon --show
       - name: Stage all ten original files and compile the first six
         shell: bash
@@ -102,15 +109,27 @@ jobs:
       - name: Build the original seventh reduction with memory reserved for the runner
         shell: bash
         working-directory: fc
-        timeout-minutes: 35
+        timeout-minutes: 125
         run: |
           set -euo pipefail
           module=$(sed -n '7p' "$RUNNER_TEMP/reduction-list")
           echo "Building $module"
           # Constrain only the compiler. Leave memory and CPU available to GitHub.
+          # Publish memory and CPU time every two minutes and stop the sampler on exit.
+          sample_usage() {
+            while sleep 120; do
+              systemctl show lean-seven.service -p MemoryCurrent -p MemorySwapCurrent -p CPUUsageNSec
+              if sudo test -r /sys/kernel/debug/zswap/stored_pages; then
+                sudo cat /sys/kernel/debug/zswap/{stored_pages,pool_total_size} || true
+              fi
+            done
+          }
+          sample_usage &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
           sudo systemd-run --wait --pipe --collect --unit=lean-seven \
             --uid="$(id -un)" --working-directory="$PWD" \
-            --property=RuntimeMaxSec=1900 --property=MemoryHigh=72% --property=MemoryMax=83% --property=CPUQuota=180% \
+            --property=RuntimeMaxSec=7200 --property=MemoryHigh=80% --property=MemoryMax=87% --property=CPUQuota=250% \
             --setenv="HOME=$HOME" --setenv="PATH=$PATH" --setenv=LEAN_NUM_THREADS=1 \
             /usr/bin/time -v "$(command -v lake)" build "$module"
       - name: Build the last three original reductions
