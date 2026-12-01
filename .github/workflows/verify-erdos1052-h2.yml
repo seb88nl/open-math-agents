@@ -148,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           cp "$GITHUB_WORKSPACE/inputs/$CANDIDATE" "$CANDIDATE"
-          test "$(git hash-object "$CANDIDATE")" = dfc4047d006c1e00c6553ba181b6342bd22a4c41
+          test "$(git hash-object "$CANDIDATE")" = 0e061acb3dd66a008453b21e3f7520010340a8bf
           rc=0
           bash tools/check.sh "$CANDIDATE" verdict.json || rc=$?
           cat verdict.json | tee -a "$GITHUB_STEP_SUMMARY"

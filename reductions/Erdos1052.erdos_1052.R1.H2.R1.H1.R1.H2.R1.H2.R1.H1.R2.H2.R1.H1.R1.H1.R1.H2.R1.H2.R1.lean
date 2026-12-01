@@ -71,7 +71,7 @@ private theorem three_lifts {p : ℕ} (hp : p.Prime) (big : 3 < p)
           ((x:R)^2+3)^2*((↑u:R)*↑u⁻¹)^2 by ring]
         simp
 
-theorem three_local_global {m : ℕ} (hm : 0<m)
+theorem three_local_global {m : ℕ} (hm : 0 < m)
     (large : ∀ p, p.Prime → p ∣ m → 3<p) :
     IsSquare (3:ZMod m) ↔ ∀ p, p.Prime → p ∣ m → IsSquare (3:ZMod p) := by
   refine ⟨fun h _ _ hd => three_descends hd h,?_⟩
