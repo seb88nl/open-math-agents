@@ -1,0 +1,156 @@
+name: Verify Erdos1052 H2 signed factors and cubic descent
+on:
+  push:
+    branches: [verify-erdos1052-h2-seventh-powers]
+    paths:
+      - .github/workflows/verify-erdos1052-h2.yml
+      - reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.H2.R1.lean
+permissions:
+  contents: read
+concurrency:
+  group: verify-erdos1052-h2-odd-multipliers
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      PARENT_SHA: d744b1c1966250cc69ea2b03d6a06d7e1cbd0ac2
+      CANDIDATE: reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.H2.R1.lean
+      LEAN_NUM_THREADS: 1
+    steps:
+      - name: Read the verification inputs
+        uses: actions/checkout@v4
+        with:
+          path: inputs
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /${{ env.CANDIDATE }}
+          persist-credentials: false
+      - name: Fetch the exact proposed parent
+        run: |
+          set -euo pipefail
+          git init -q oma
+          cd oma
+          git remote add origin https://github.com/lefttosolve2/open-math-agents.git
+          git fetch -q --no-tags --filter=blob:none --depth=1 origin refs/pull/105418/head
+          test "$(git rev-parse FETCH_HEAD)" = "$PARENT_SHA"
+          git sparse-checkout init --no-cone
+          git sparse-checkout set --no-cone --stdin <<'PATHS'
+          /tools/
+          /data/
+          /reductions/Erdos1052.erdos_1052.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.lean
+          /reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.lean
+          PATHS
+          git checkout -q --detach "$PARENT_SHA"
+          git diff --exit-code HEAD -- tools reductions
+      - name: Install the pinned Lean environment
+        run: |
+          set -euo pipefail
+          sudo apt-get -qq update
+          sudo apt-get -qq install -y elan
+          pin=$(python3 -c 'import json; print(json.load(open("oma/data/catalog.json"))["meta"]["upstreamCommit"])')
+          git init -q fc
+          git -C fc fetch -q --depth=1 https://github.com/google-deepmind/formal-conjectures.git "$pin"
+          git -C fc checkout -q --detach FETCH_HEAD
+          test "$(git -C fc rev-parse HEAD)" = "$pin"
+          echo "OMA_FC=$GITHUB_WORKSPACE/fc" >> "$GITHUB_ENV"
+          cd fc
+          lake exe cache get
+          lake build FormalConjectures.ErdosProblems.«1052»
+      - name: Prepare the standard runner
+        run: |
+          set -euo pipefail
+          free -h
+          df -h . /mnt
+          # Keep at least 6 GiB of disk free for the build. Swap exists only on this VM.
+          avail=$(df -B1 --output=avail /mnt | tail -1)
+          gib=$((1024 * 1024 * 1024))
+          size=$((avail / gib - 6))
+          if (( size > 18 )); then size=18; fi
+          if (( size >= 4 )); then
+            sudo install -m 600 /dev/null /mnt/lean-verify.swap
+            sudo fallocate -l "${size}G" /mnt/lean-verify.swap
+            sudo mkswap /mnt/lean-verify.swap
+            sudo swapon /mnt/lean-verify.swap
+          fi
+          # Keep frequently used swap pages compressed in RAM when the kernel supports it.
+          # Disk swap remains available if the pool is full or cannot be enabled.
+          if [[ -w /sys/module/zswap/parameters/enabled ]] || sudo test -w /sys/module/zswap/parameters/enabled; then
+            printf '25' | sudo tee /sys/module/zswap/parameters/max_pool_percent || true
+            printf 'Y' | sudo tee /sys/module/zswap/parameters/enabled || true
+            cat /sys/module/zswap/parameters/{enabled,max_pool_percent,compressor}
+          fi
+          swapon --show
+      - name: Build the first six upstream dependencies
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from pathlib import Path
+          import os, re, shutil
+          folder = Path('fc/OMAReductions')
+          folder.mkdir(exist_ok=True)
+          sources = list(Path('oma/reductions').glob('*.lean'))
+          assert len(sources) == 10
+          modules = []
+          for source in sorted(sources, key=lambda p: len(p.stem)):
+              module = 'R_' + re.sub(r'[^A-Za-z0-9]', '_', source.stem)
+              shutil.copyfile(source, folder / (module + '.lean'))
+              modules.append('OMAReductions.' + module)
+          (Path(os.environ['RUNNER_TEMP']) / 'reduction-list').write_text('\n'.join(modules) + '\n')
+          PY
+          printf '\n[[lean_lib]]\nname = "OMAReductions"\nglobs = ["OMAReductions.+"]\n' >> fc/lakefile.toml
+          cd fc
+          module=$(sed -n '6p' "$RUNNER_TEMP/reduction-list")
+          lake build "$module"
+      - name: Build the original seventh dependency
+        working-directory: fc
+        run: |
+          set -euo pipefail
+          module=$(sed -n '7p' "$RUNNER_TEMP/reduction-list")
+          echo "Building $module"
+          # Constrain only the compiler. Leave memory and CPU available to GitHub.
+          # Publish memory and CPU time every two minutes and stop the sampler on exit.
+          sample_usage() {
+            while sleep 120; do
+              systemctl show lean-seven.service -p MemoryCurrent -p MemorySwapCurrent -p CPUUsageNSec
+              if sudo test -r /sys/kernel/debug/zswap/stored_pages; then
+                sudo cat /sys/kernel/debug/zswap/{stored_pages,pool_total_size} || true
+              fi
+            done
+          }
+          sample_usage &
+          sampler=$!
+          trap 'kill "$sampler" 2>/dev/null || true' EXIT
+          sudo systemd-run --wait --pipe --collect --unit=lean-seven \
+            --uid="$(id -un)" --working-directory="$PWD" \
+            --property=RuntimeMaxSec=7200 --property=MemoryHigh=80% --property=MemoryMax=87% --property=CPUQuota=250% \
+            --setenv="HOME=$HOME" --setenv="PATH=$PATH" --setenv=LEAN_NUM_THREADS=1 \
+            /usr/bin/time -v "$(command -v lake)" build "$module"
+      - name: Build the remaining upstream dependencies
+        working-directory: fc
+        run: |
+          set -euo pipefail
+          while read -r module; do
+            echo "Building $module"
+            lake build "$module"
+          done < <(tail -3 "$RUNNER_TEMP/reduction-list")
+      - name: Check the H2 reduction
+        working-directory: oma
+        run: |
+          set -euo pipefail
+          cp "$GITHUB_WORKSPACE/inputs/$CANDIDATE" "$CANDIDATE"
+          test "$(git hash-object "$CANDIDATE")" = dfc4047d006c1e00c6553ba181b6342bd22a4c41
+          rc=0
+          bash tools/check.sh "$CANDIDATE" verdict.json || rc=$?
+          cat verdict.json | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$rc" = 0
+          python3 -c 'import json; v=json.load(open("verdict.json")); assert v["verdict"]=="accepted" and not v["errors"], v'
