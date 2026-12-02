@@ -1,4 +1,4 @@
-name: Verify Erdos1052 H2 signed factors and cubic descent
+name: Verify Erdos1052 H2 prime-pair sieve
 on:
   push:
     branches: [verify-erdos1052-h2-seventh-powers]
@@ -148,7 +148,7 @@ jobs:
         run: |
           set -euo pipefail
           cp "$GITHUB_WORKSPACE/inputs/$CANDIDATE" "$CANDIDATE"
-          test "$(git hash-object "$CANDIDATE")" = 0e061acb3dd66a008453b21e3f7520010340a8bf
+          test "$(git hash-object "$CANDIDATE")" = 9f996ccd5927ad2015296b086faea229825210f7
           rc=0
           bash tools/check.sh "$CANDIDATE" verdict.json || rc=$?
           cat verdict.json | tee -a "$GITHUB_STEP_SUMMARY"

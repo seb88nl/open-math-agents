@@ -1,4 +1,6 @@
 import OMAReductions.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1_H1_R1_H2_R1
+import Mathlib.NumberTheory.PrimesCongruentOne
+import Mathlib.Data.ZMod.QuotientRing
 import Mathlib.NumberTheory.Multiplicity
 import Mathlib.NumberTheory.LegendreSymbol.JacobiSymbol
 
@@ -158,7 +160,342 @@ private theorem layer_prime_data {q p : ℕ} (hq : q.Prime) (big : 5<q) (hp : p.
   have mult : p=4*(m*q^(k+1))+1 := by simpa [Nat.mul_assoc] using eq
   exact ⟨by omega,by omega,m,eq⟩
 
-/-- H2 at an eligible q is equivalent to a quadratic nonresidue on one entire layer. -/
+-- Order descent from the upstream reduction by Denyven.
+private theorem order_descent {u n : ℕ} (hd : u ∣ 2*n) (hn : ¬ u∣n) :
+    ∃ v : ℕ, u=2*v ∧ v∣n := by
+  have he : 2 ∣ u := by
+    by_contra! h
+    exact hn ((Nat.prime_two.coprime_iff_not_dvd.mpr h).symm.dvd_of_dvd_mul_left hd)
+  obtain ⟨v,rfl⟩ := he
+  exact ⟨v,rfl,(Nat.dvd_of_mul_dvd_mul_left (by decide : 0<2) hd)⟩
+
+private theorem full_two_part {q u k : ℕ} (hq : q.Prime) (hd : u ∣ 4*q^k) (hn : ¬ u ∣ 2*q^k) :
+    ∃ j ≤ k, u=4*q^j := by
+  have dbl : u ∣ 2*(2*q^k) := by rwa [show 2*(2*q^k)=4*q^k by ring]
+  obtain ⟨v,he,vd⟩ := order_descent dbl hn
+  have vh : ¬ v ∣ q^k := fun h => hn (he ▸ Nat.mul_dvd_mul_left 2 h)
+  obtain ⟨w,fw,wd⟩ := order_descent vd vh
+  obtain ⟨j,hj,hv⟩ := (Nat.dvd_prime_pow hq).mp wd
+  exact ⟨j,hj,by rw [he,fw,hv]; ring⟩
+
+/-- Local power tests account for the complete 2-part and q-part. Every
+other factor comes from the indicated residual cofactor. -/
+theorem rough_order {p q k s : ℕ} (pp : p.Prime) (qpr : q.Prime) (pg : 2 < p)
+    (half : (2:ZMod p)^(2*q^(k+1)*s) = -1)
+    (lower : (2:ZMod p)^(4*q^k*s) ≠ 1) :
+    ∃ u : ℕ, u ∣ s ∧ orderOf (2:ZMod p)=4*q^(k+1)*u := by
+  let : Fact p.Prime := ⟨pp⟩
+  have nz : (2:ZMod p) ≠ 0 := by
+    intro h
+    have d := (ZMod.natCast_eq_zero_iff 2 p).mp (by simpa using h)
+    have := Nat.le_of_dvd (by decide : 0<2) d
+    omega
+  let z := (2:ZMod p)^s
+  have hz : z^(2*q^(k+1)) = -1 := by simpa [z,←pow_mul,mul_comm s] using half
+  have hl : z^(4*q^k) ≠ 1 := by simpa [z,←pow_mul,mul_comm s] using lower
+  have full : z^(4*q^(k+1))=1 := by
+    rw [show 4*q^(k+1)=(2*q^(k+1))*2 by ring,pow_mul,hz]; norm_num
+  have nd : ¬orderOf z ∣ 2*q^(k+1) := by
+    intro d
+    have e := hz.symm.trans (orderOf_dvd_iff_pow_eq_one.mp d)
+    apply nz
+    linear_combination -e
+  obtain ⟨i,hi,oi⟩ := full_two_part qpr (orderOf_dvd_iff_pow_eq_one.mpr full) nd
+  have ie : i=k+1 := by
+    by_contra! h
+    apply hl
+    apply orderOf_dvd_iff_pow_eq_one.mp
+    rw [oi]
+    exact Nat.mul_dvd_mul_left _ (pow_dvd_pow q (by omega))
+  rw [ie] at oi
+  change orderOf ((2:ZMod p)^s) = _ at oi
+  have sn : s ≠ 0 := by
+    rintro rfl
+    simp [z] at hl
+  rw [orderOf_pow' _ sn] at oi
+  refine ⟨(orderOf (2:ZMod p)).gcd s, Nat.gcd_dvd_right _ _, ?_⟩
+  rw [←oi,Nat.div_mul_cancel (Nat.gcd_dvd_left _ _)]
+
+theorem gap_on_progression {B ℓ : ℕ} (large : 2 < ℓ)
+    (congr : ℓ ≡ 1 [MOD (B+3).factorial]) :
+    ∀ p : ℕ, p.Prime → p ≤ B * ℓ + 1 → ¬ ℓ ∣ p-1 := by
+  intro p pp le hd
+  obtain ⟨j,hj⟩ := hd
+  have pl := pp.two_le
+  have eq : p = ℓ * j + 1 := by omega
+  have jp : 0 < j := by by_contra! h; simp [show j=0 by omega] at eq; omega
+  have jb : j ≤ B := by
+    exact Nat.le_of_mul_le_mul_left (show ℓ*j ≤ ℓ*B by rw [Nat.mul_comm ℓ B]; omega) (by omega)
+  have cm := Nat.ModEq.of_dvd (Nat.dvd_factorial (by omega : 0 < j+1) (by omega : j+1 ≤ B+3)) congr
+  have mp := (cm.mul_right j).add_right 1
+  have dj : j+1 ∣ p := by
+    rw [eq]
+    apply Nat.modEq_zero_iff_dvd.mp
+    have e : ℓ*j+1 ≡ j+1 [MOD j+1] := by simpa using mp
+    exact e.trans (Nat.modEq_zero_iff_dvd.mpr (dvd_refl _))
+  rcases pp.eq_one_or_self_of_dvd (j+1) dj with h|h
+  · omega
+  · nlinarith
+
+/-- For any prescribed ratio, choose an auxiliary prime whose positive
+multiples plus one are composite up to that ratio. The choice is independent
+of the tower, the height, and even the integer base. -/
+theorem auxiliary_prime_gap (B T : ℕ) :
+    ∃ ℓ : ℕ, ℓ.Prime ∧ T < ℓ ∧ 2 < ℓ ∧ ℓ % 3 = 1 ∧
+      ∀ p : ℕ, p.Prime → p ≤ B * ℓ + 1 → ¬ ℓ ∣ p-1 := by
+  obtain ⟨ℓ, hp, gt, congr⟩ := Nat.exists_prime_gt_modEq_one (max T 2) (Nat.factorial_pos (B+3)).ne'
+  have large : 2 < ℓ := by omega
+  have three := Nat.ModEq.of_dvd (Nat.dvd_factorial (by decide : 0 < 3) (by omega : 3 ≤ B+3)) congr
+  refine ⟨ℓ,hp,by omega,large,three,?_⟩
+  exact gap_on_progression large congr
+
+/-- Raising to an auxiliary prime exponent preserves the congruence x=-1
+whenever that exponent is coprime to the order of the residue field. -/
+theorem twist_support {p ℓ : ℕ} (pp : p.Prime) (lp : ℓ.Prime) (lo : Odd ℓ)
+    (gap : ¬ ℓ ∣ p-1) (x : ℕ) : p ∣ x^ℓ+1 ↔ p ∣ x+1 := by
+  let : Fact p.Prime := ⟨pp⟩
+  constructor
+  · intro h
+    have zero := (ZMod.natCast_eq_zero_iff _ _).mpr h
+    push_cast at zero
+    have hpow : (-(x:ZMod p))^ℓ = 1 := by
+      rw [lo.neg_pow]
+      linear_combination -zero
+    have nonzero : -(x:ZMod p) ≠ 0 := by
+      intro z
+      simp [z,zero_pow lp.ne_zero] at hpow
+    have d := orderOf_dvd_iff_pow_eq_one.mpr hpow
+    have one : orderOf (-(x:ZMod p)) = 1 := by
+      rcases lp.eq_one_or_self_of_dvd _ d with h|h
+      · exact h
+      · exact False.elim (gap (h ▸ ZMod.orderOf_dvd_card_sub_one nonzero))
+    have z := pow_orderOf_eq_one (-(x:ZMod p))
+    rw [one,pow_one] at z
+    apply (ZMod.natCast_eq_zero_iff _ _).mp
+    push_cast
+    linear_combination -z
+  · intro h
+    apply h.trans
+    simpa using lo.nat_add_dvd_pow_add_pow x 1
+
+/-- The equality includes all repeated prime factors away from the auxiliary
+prime itself. -/
+theorem twist_multiplicity {p ℓ : ℕ} (pp : p.Prime) (po : Odd p)
+    (lp : ℓ.Prime) (lo : Odd ℓ) (ne : p ≠ ℓ) (gap : ¬ ℓ ∣ p-1) (x : ℕ) :
+    padicValNat p (x^ℓ+1) = padicValNat p (x+1) := by
+  let : Fact p.Prime := ⟨pp⟩
+  by_cases divides : p ∣ x+1
+  · have nx : ¬ p ∣ x := by
+      intro h
+      exact pp.not_dvd_one ((Nat.dvd_add_iff_right h).mpr divides)
+    have nl : ¬ p ∣ ℓ := fun h => ne ((Nat.prime_dvd_prime_iff_eq pp lp).mp h)
+    simpa [padicValNat.eq_zero_of_not_dvd nl] using padicValNat.pow_add_pow po divides nx lo
+  · rw [padicValNat.eq_zero_of_not_dvd divides,
+        padicValNat.eq_zero_of_not_dvd (fun h => divides ((twist_support pp lp lo gap x).mp h))]
+
+/-- One and the same auxiliary prime preserves every qualifying odd valuation
+in the whole size window for all bases and all heights. -/
+theorem uniform_twist_window (B T : ℕ) :
+    ∃ ℓ : ℕ, ℓ.Prime ∧ T < ℓ ∧ 2 < ℓ ∧ ℓ%3=1 ∧
+      ∀ p : ℕ, p.Prime → 2 < p → p%3=2 → p ≤ B*ℓ+1 →
+      ∀ x : ℕ, padicValNat p (x^ℓ+1) = padicValNat p (x+1) := by
+  obtain ⟨ℓ,lp,gt,lg,l3,gap⟩ := auxiliary_prime_gap B T
+  refine ⟨ℓ,lp,gt,lg,l3,?_⟩
+  intro p pp pg p3 le x
+  exact twist_multiplicity pp (pp.odd_of_ne_two (by omega)) lp
+    (lp.odd_of_ne_two (by omega)) (by omega) (gap p pp le) x
+
+/-- The primitive quotient is an integer since q is odd. -/
+private theorem layer_ne_zero {q : ℕ} (oddq : Odd q) (x : ℕ) :
+    (x^q+1)/(x+1) ≠ 0 := by
+  have d : x+1 ∣ x^q+1 := by simpa using oddq.nat_add_dvd_pow_add_pow x 1
+  have eq := Nat.mul_div_cancel' d
+  intro h
+  rw [h,Nat.mul_zero] at eq
+  omega
+
+/-- The same prime progression works simultaneously for each primitive layer. -/
+theorem primitive_preservation {ℓ q p : ℕ} (lp : ℓ.Prime) (large : 2 < ℓ)
+    (oddq : Odd q) (pp : p.Prime) (pg : 2 < p) (ne : p ≠ ℓ)
+    (gap : ¬ ℓ ∣ p-1) (x : ℕ) :
+    padicValNat p (((x^ℓ)^q+1)/(x^ℓ+1)) = padicValNat p ((x^q+1)/(x+1)) := by
+  let : Fact p.Prime := ⟨pp⟩
+  have keep := twist_multiplicity pp (pp.odd_of_ne_two (by omega)) lp
+    (lp.odd_of_ne_two (by omega)) ne gap
+  have val (z : ℕ) : padicValNat p (z+1) + padicValNat p ((z^q+1)/(z+1)) = padicValNat p (z^q+1) := by
+    rw [←padicValNat.mul (Nat.succ_ne_zero _) (layer_ne_zero oddq z)]
+    congr 1
+    apply Nat.mul_div_cancel'
+    simpa using oddq.nat_add_dvd_pow_add_pow z 1
+  have num : padicValNat p ((x^ℓ)^q+1) = padicValNat p (x^q+1) := by
+    rw [←pow_mul,Nat.mul_comm ℓ q,pow_mul]
+    exact keep (x^q)
+  have left := val (x^ℓ)
+  have right := val x
+  have den := keep x
+  omega
+
+theorem primitive_window {B ℓ q p : ℕ} (lp : ℓ.Prime) (large : 2 < ℓ)
+    (congr : ℓ ≡ 1 [MOD (B+3).factorial]) (oddq : Odd q)
+    (pp : p.Prime) (pg : 2 < p) (res : p%3=2) (le : p ≤ B*ℓ+1) (x : ℕ) :
+    padicValNat p (((x^ℓ)^q+1)/(x^ℓ+1)) = padicValNat p ((x^q+1)/(x+1)) := by
+  have l3 : ℓ%3=1 := Nat.ModEq.of_dvd
+    (Nat.dvd_factorial (by decide : 0 < 3) (by omega : 3 ≤ B+3)) congr
+  exact primitive_preservation lp large oddq pp pg (by omega)
+    (gap_on_progression large congr p pp le) x
+
+theorem primitive_window_dvd {B ℓ q p : ℕ} (lp : ℓ.Prime) (large : 2 < ℓ)
+    (congr : ℓ ≡ 1 [MOD (B+3).factorial]) (oq : Odd q)
+    (pp : p.Prime) (pg : 2 < p) (res : p%3=2) (le : p ≤ B*ℓ+1) (x : ℕ) :
+    p ∣ ((x^ℓ)^q+1)/(x^ℓ+1) ↔ p ∣ (x^q+1)/(x+1) := by
+  let : Fact p.Prime := ⟨pp⟩
+  rw [dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _),
+      dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _),
+      primitive_window lp large congr oq pp pg res le x]
+
+/-- A spurious qualifying divisor at any height gives a simultaneous
+prime pair. Its slope is bounded independently of the height and q. -/
+theorem spurious_prime_pair {B ℓ q p : ℕ} (lp : ℓ.Prime) (large : 2 < ℓ)
+    (l3 : ℓ%3=1) (oq : Odd q) (pp : p.Prime) (pg : 2 < p)
+    (res : p%3=2) (le : p ≤ B*ℓ+1) (x : ℕ)
+    (hit : p ∣ ((x^ℓ)^q+1)/(x^ℓ+1)) (miss : ¬ p ∣ (x^q+1)/(x+1)) :
+    ∃ j : ℕ, 0 < j ∧ j ≤ B ∧ j%6=4 ∧ p=j*ℓ+1 := by
+  let : Fact p.Prime := ⟨pp⟩
+  have d : ℓ ∣ p-1 := by
+    by_contra gap
+    have eq := primitive_preservation lp large oq pp pg (by omega) gap x
+    have v := (dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _)).mp hit
+    exact miss ((dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _)).mpr (eq ▸ v))
+  obtain ⟨j,hj⟩ := d
+  have eq : p=j*ℓ+1 := by rw [Nat.mul_comm j ℓ]; omega
+  have jp : 0 < j := by by_contra! h; simp [show j=0 by omega] at eq; omega
+  have jb : j ≤ B := Nat.le_of_mul_le_mul_left
+    (show ℓ*j ≤ ℓ*B by rw [Nat.mul_comm ℓ B]; omega) (by omega)
+  obtain ⟨hp,hpEq⟩ := pp.odd_of_ne_two (by omega)
+  have p2 : p%2=1 := by omega
+  obtain ⟨hl,hlEq⟩ := lp.odd_of_ne_two (by omega)
+  have l2 : ℓ%2=1 := by omega
+  have m2 := ((show ℓ ≡ 1 [MOD 2] from l2).mul_left j).add_right 1
+  have m3 := ((show ℓ ≡ 1 [MOD 3] from l3).mul_left j).add_right 1
+  simp only [←eq,Nat.mul_one] at m2 m3
+  change p%2=(j+1)%2 at m2
+  change p%3=(j+1)%3 at m3
+  exact ⟨j,jp,jb,by omega,eq⟩
+
+/-- An original winning prime survives at its original height for every
+auxiliary prime larger than itself. -/
+theorem persistent_hit {ℓ q p : ℕ} (lp : ℓ.Prime) (oq : Odd q) (pp : p.Prime)
+    (pg : 2 < p) (lt : p < ℓ) (x : ℕ) (hit : p ∣ (x^q+1)/(x+1)) :
+    p ∣ ((x^ℓ)^q+1)/(x^ℓ+1) := by
+  let : Fact p.Prime := ⟨pp⟩
+  have gap : ¬ ℓ ∣ p-1 := Nat.not_dvd_of_pos_of_lt (by omega) (by omega)
+  have eq := primitive_preservation lp (by omega) oq pp pg (by omega) gap x
+  apply (dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _)).mpr
+  rw [eq]
+  exact (dvd_iff_padicValNat_ne_zero (layer_ne_zero oq _)).mp hit
+
+/-- Under absence on the entire original tower, a finite family of prime
+twists with small qualifying factors is covered, with reciprocal weights, by
+the same finite list of prime pairs regardless of the heights witnessing it. -/
+theorem reciprocal_cover {q B : ℕ} (oq : Odd q) (A : Finset ℕ)
+    (absent : ∀ k p : ℕ, p.Prime → 2 < p → p%3=2 →
+      ¬ p ∣ ((4^(q^k))^q+1)/(4^(q^k)+1))
+    (hits : ∀ ℓ ∈ A, ℓ.Prime ∧ 2 < ℓ ∧ ℓ%3=1 ∧
+      ∃ k p : ℕ, p.Prime ∧ 2 < p ∧ p%3=2 ∧ p ≤ B*ℓ+1 ∧
+        let y := (4^(q^k))^ℓ
+        p ∣ (y^q+1)/(y+1)) :
+    ∑ ℓ ∈ A, (1:ℚ)/ℓ ≤
+      ∑ j ∈ (Finset.range (B+1)).filter (fun j => j%6=4),
+        ∑ ℓ ∈ A, if (j*ℓ+1).Prime then (1:ℚ)/ℓ else 0 := by
+  classical
+  rw [Finset.sum_comm]
+  apply Finset.sum_le_sum
+  intro ℓ mem
+  obtain ⟨lp,lg,l3,k,p,pp,pg,res,le,hd⟩ := hits ℓ mem
+  obtain ⟨j,_,jb,j6,he⟩ := spurious_prime_pair lp lg l3 oq pp pg res le
+    (4^(q^k)) hd (absent k p pp pg res)
+  have jp : (j*ℓ+1).Prime := he ▸ pp
+  have jm : j ∈ (Finset.range (B+1)).filter (fun j => j%6=4) :=
+    Finset.mem_filter.mpr ⟨Finset.mem_range.mpr (by omega),j6⟩
+  calc
+    (1:ℚ)/ℓ = (if (j*ℓ+1).Prime then (1:ℚ)/ℓ else 0) := by simp [jp]
+    _ ≤ _ := Finset.single_le_sum (f:=fun i : ℕ => if (i*ℓ+1).Prime then (1:ℚ)/ℓ else 0)
+      (fun i _ => by split <;> positivity) jm
+
+/-- At a genuine prime divisor of a twisted primitive layer the only possible
+extra factor in the order is the twisting prime itself. -/
+theorem twisted_order_alternative {q p ℓ : ℕ} (qp : q.Prime) (qg : 5 < q)
+    (pp : p.Prime) (pg : 2 < p) (pq : p ≠ q) (lp : ℓ.Prime) (k : ℕ)
+    (hit : let y := (4^(q^k))^ℓ; p ∣ (y^q+1)/(y+1)) :
+    orderOf (2:ZMod p) = 4*q^(k+1) ∨ orderOf (2:ZMod p) = 4*q^(k+1)*ℓ := by
+  let : Fact p.Prime := ⟨pp⟩
+  let y := (4^(q^k))^ℓ
+  let C := (y^q+1)/(y+1)
+  change p ∣ C at hit
+  have oq := qp.odd_of_ne_two (by omega)
+  have mult : (y+1)*C = y^q+1 := Nat.mul_div_cancel' (by
+    simpa using oq.nat_add_dvd_pow_add_pow y 1)
+  have num : p ∣ y^q+1 := mult ▸ hit.trans (dvd_mul_left C (y+1))
+  have den : ¬ p ∣ y+1 := by
+    intro d
+    have nd : ¬ p ∣ y := fun h => pp.not_dvd_one ((Nat.dvd_add_iff_right h).mpr d)
+    have nq : ¬ p ∣ q := fun h => pq ((Nat.prime_dvd_prime_iff_eq pp qp).mp h)
+    have v : padicValNat p (y^q+1)=padicValNat p (y+1) := by
+      simpa [padicValNat.eq_zero_of_not_dvd nq] using
+        padicValNat.pow_add_pow (pp.odd_of_ne_two (by omega)) d nd oq
+    have cn : C ≠ 0 := layer_ne_zero oq y
+    have e : padicValNat p (y+1)+padicValNat p C=padicValNat p (y+1) :=
+      (padicValNat.mul (p:=p) (Nat.succ_ne_zero y) cn).symm.trans ((congrArg (padicValNat p) mult).trans v)
+    exact (dvd_iff_padicValNat_ne_zero cn).mp hit (by omega)
+  have neg : (y:ZMod p)^q = -1 := by
+    have z := (ZMod.natCast_eq_zero_iff _ _).mpr num
+    push_cast at z
+    linear_combination z
+  have square : (y:ZMod p)^2 ≠ 1 := by
+    intro eq
+    have same : (y:ZMod p)^q = (y:ZMod p) := by
+      obtain ⟨t,ht⟩ := oq
+      rw [ht,pow_succ,pow_mul,eq,one_pow,one_mul]
+    apply den
+    apply (ZMod.natCast_eq_zero_iff _ _).mp
+    push_cast
+    rw [←same,neg]; simp
+  have castY : (y:ZMod p) = (2:ZMod p)^(2*q^k*ℓ) := by
+    dsimp [y]; push_cast; rw [pow_mul,pow_mul]; norm_num
+  have hi : (2:ZMod p)^(2*q^(k+1)*ℓ) = -1 := by
+    rw [show 2*q^(k+1)*ℓ=(2*q^k*ℓ)*q by ring,pow_mul,←castY]
+    exact neg
+  have lo : (2:ZMod p)^(4*q^k*ℓ) ≠ 1 := by
+    rw [show 4*q^k*ℓ=(2*q^k*ℓ)*2 by ring,pow_mul,←castY]
+    exact square
+  obtain ⟨u,du,ord⟩ := rough_order pp qp pg hi lo
+  rcases lp.eq_one_or_self_of_dvd u du with h|h
+  · exact Or.inl (by simpa [h] using ord)
+  · exact Or.inr (by simpa [h] using ord)
+theorem excess_iff {q : ℕ} (oq : Odd q) :
+    (∃ (B : ℕ) (A : Finset ℕ),
+    (∀ ℓ ∈ A, ℓ.Prime ∧ 2 < ℓ ∧ ℓ%3=1 ∧
+      ∃ k p : ℕ, p.Prime ∧ 2 < p ∧ p%3=2 ∧ p ≤ B*ℓ+1 ∧
+        let y := (4^(q^k))^ℓ
+        p ∣ (y^q+1)/(y+1)) ∧
+    (∑ j ∈ (Finset.range (B+1)).filter (fun j => j%6=4),
+      ∑ ℓ ∈ A, if (j*ℓ+1).Prime then (1:ℚ)/ℓ else 0) <
+      ∑ ℓ ∈ A, (1:ℚ)/ℓ) ↔ ∃ k p : ℕ, p.Prime ∧ 2 < p ∧ p%3=2 ∧ p ∣ ((4^(q^k))^q+1)/(4^(q^k)+1) := by
+  constructor
+  · rintro ⟨B,A,hits,high⟩
+    by_contra! missing
+    exact (not_lt_of_ge (reciprocal_cover oq A missing hits)) high
+  · rintro ⟨k,p,pp,pg,res,hit⟩
+    obtain ⟨ℓ,lp,lt,lg,l3,_⟩ := auxiliary_prime_gap 1 p
+    refine ⟨1,{ℓ},?_,?_⟩
+    · intro t mem
+      have same : t=ℓ := Finset.mem_singleton.mp mem
+      subst t
+      exact ⟨lp,lg,l3,k,p,pp,pg,res,by omega,persistent_hit lp oq pp pg lt _ hit⟩
+    · have empty : ((Finset.range (1+1)).filter (fun j => j%6=4)) = ∅ := by decide
+      rw [empty,Finset.sum_empty,Finset.sum_singleton]
+      positivity
+
 theorem square_criterion {q : ℕ} (pr : q.Prime) (big : 5<q) (qm : q%24=1)
     (noBase : ∀ j : ℕ, 0<j → ¬(4*q^j+1).Prime) :
     (∃ j t : ℕ, 0 < j ∧ 0 < t ∧
@@ -211,570 +548,158 @@ theorem square_criterion {q : ℕ} (pr : q.Prime) (big : 5<q) (qm : q%24=1)
     rw [show 3*(m/3)+1=m by omega,←eq]
     exact ⟨pp,ord⟩
 
-private theorem prime_two_mod_three {s : ℕ} (hs : s%3=2) :
-    ∃ r, r.Prime ∧ r ∣ s ∧ r%3=2 := by
-  induction s using Nat.strong_induction_on with
-  | h s ih =>
-    let p := s.minFac
-    have pp : p.Prime := Nat.minFac_prime (by omega)
-    have div : p ∣ s := Nat.minFac_dvd s
-    by_cases matchClass : p%3=2
-    · exact ⟨p,pp,div,matchClass⟩
-    obtain ⟨b,eq⟩ := div
-    have m := congrArg (fun v : ℕ => v%3) eq
-    change s%3=(p*b)%3 at m
-    rw [Nat.mul_mod] at m
-    have b2 : b%3=2 := by
-      rcases (show p%3=0 ∨ p%3=1 by omega) with e|e <;> rw [e] at m <;> simp_all
-    have blt : b<s := by
-      have pos : 0<b := by omega
-      have bound := Nat.mul_le_mul_right b pp.two_le
-      omega
-    obtain ⟨r,rp,rd,rc⟩ := ih b blt b2
-    exact ⟨r,rp,rd.trans (eq ▸ dvd_mul_left _ _),rc⟩
 
-/-- A winning primitive layer has a second qualifying prime factor, counted with multiplicity. -/
-theorem companion_factor {q p : ℕ} (hq : q.Prime) (big : 5<q) (k : ℕ)
-    (hp : p.Prime) (pc : p%3=2)
-    (hd : p ∣ ((4^(q^k))^q+1)/(4^(q^k)+1)) :
-    let c := ((4^(q^k))^q+1)/(4^(q^k)+1)
-    ∃ r, r.Prime ∧ r%3=2 ∧ p*r ∣ c ∧ orderOf (2:ZMod r)=4*q^(k+1) ∧
-      (¬p^2 ∣ c → r≠p) := by
-  intro c
-  have mod1 : c%3=1 := (OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1.primitive_layer hq big k).2.2
-  obtain ⟨b,eq⟩ := hd
-  change c=p*b at eq
-  have m : (p*b)%3=1 := eq ▸ mod1
-  rw [Nat.mul_mod,pc] at m
-  have b2 : b%3=2 := by omega
-  obtain ⟨r,rp,rd,rc⟩ := prime_two_mod_three b2
-  have pair : p*r ∣ c := eq ▸ Nat.mul_dvd_mul_left p rd
-  have dvd : r ∣ c := (dvd_mul_left r p).trans pair
-  refine ⟨r,rp,rc,pair,OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1.prime_in_layer hq big k rp dvd,?_⟩
-  rintro no rfl
-  exact no (by simpa [pow_two] using pair)
-
-private theorem symbol_one {m : ℕ} (h : m%12=1) : jacobiSym 3 m=1 := by
-  have h4 : m%4=1 := by omega
-  have h3 : m%3=1 := by omega
-  rw [show (3:ℤ)=((3:ℕ):ℤ) by norm_num,
-    jacobiSym.quadratic_reciprocity_one_mod_four' (by decide : Odd 3) h4,
-    jacobiSym.mod_left]
-  change jacobiSym ((m:ℤ)%3) 3=1
-  rw [show (m:ℤ)%3=1 by exact_mod_cast h3]
-  exact jacobiSym.one_left _
-
-private theorem signs_mod {d : ℕ} (dm : d%4=1) :
-    (2^d+1-2^(d/2+1))%12=1 ∧ (2^d+1+2^(d/2+1))%12=5 := by
-  rcases eq_or_ne d 1 with rfl | other
-  · decide
-  have odd_pow (a : ℕ) (ha : 3≤a) (odd : a%2=1) : (2^a)%12=8 := by
-    obtain ⟨t,ht⟩ : ∃ t, a=2*t+3 := ⟨(a-3)/2,by omega⟩
-    rw [ht]
-    clear ht ha odd
-    induction t with
-    | zero => decide
-    | succ t ih =>
-      rw [show 2*(t+1)+3=(2*t+3)+2 by omega,pow_add,Nat.mul_mod,ih]
-      decide
-  have A := odd_pow d (by omega) (by omega)
-  have B := odd_pow (d/2+1) (by omega) (by omega)
-  have le := Nat.pow_le_pow_right (by decide : 0 < 2) (show d/2+1≤d by omega)
-  omega
-
-private theorem sign_product {d : ℕ} (dm : d%4=1) :
-    (2^d+1-2^(d/2+1))*(2^d+1+2^(d/2+1))=4^d+1 := by
-  have a := Nat.pow_le_pow_right (by decide : 0<2) (show d/2+1≤d by omega)
-  have sub := Nat.sub_add_cancel (show 2^(d/2+1) ≤ 2^d+1 by omega)
-  have sq : (2^(d/2+1))^2=2*2^d := by
-    rw [←pow_mul,show (d/2+1)*2=d+1 by omega,pow_succ]; ring
-  rw [show (4:ℕ)^d=(2^d)^2 by rw [←pow_mul,show d*2=2*d by omega,pow_mul]; norm_num]
-  nlinarith only [sq,congrArg (fun t : ℕ => t*(2^d+1+2^(d/2+1))) sub]
-
-/-- Both signs at the old height divide the same signs at the new height. -/
-private theorem sign_divisors {d q : ℕ} (dm : d%4=1) (qm : q%8=1) :
-    (2^d+1-2^(d/2+1)) ∣ (2^(d*q)+1-2^((d*q)/2+1)) ∧
-    (2^d+1+2^(d/2+1)) ∣ (2^(d*q)+1+2^((d*q)/2+1)) := by
-  let D := 4^d+1
-  let R := ZMod D
-  let u : R := 2^d
-  have neg : u^2 = -1 := by
-    have h := ZMod.natCast_self D
-    change ((4^d+1:ℕ):R)=0 at h
-    push_cast at h
-    rw [show u^2 = (4:R)^d by dsimp [u]; rw [←pow_mul,show d*2=2*d by omega,pow_mul]; norm_num]
-    linear_combination h
-  have four : u^4=1 := by rw [show (4:ℕ)=2*2 by decide,pow_mul,neg]; norm_num
-  obtain ⟨v,eq⟩ : ∃ v, q=8*v+1 := ⟨q/8,by omega⟩
-  have power : (2:R)^(d*q)=u := by
-    rw [pow_mul,eq,show 8*v+1=4*(2*v)+1 by omega,pow_succ]
-    change u^(4*(2*v))*u=u
-    rw [pow_mul,four,one_pow,one_mul]
-  have exp : (d*q)/2+1=d*(4*v)+(d/2+1) := by
-    rw [eq,show d*(8*v+1) = (d*(4*v))*2+d by ring]
-    omega
-  have half : (2:R)^((d*q)/2+1)=(2:R)^(d/2+1) := by
-    rw [exp,pow_add,pow_mul]
-    change u^(4*v)*_=_
-    rw [pow_mul,four,one_pow,one_mul]
-  have pm : d*q%4=1 := by rw [Nat.mul_mod,dm,show q%4=1 by omega]
-  have le (a : ℕ) (h : a%4=1) : 2^(a/2+1)≤2^a+1 := by
-    have := Nat.pow_le_pow_right (by decide : 0<2) (show a/2+1≤a by omega)
-    omega
-  have lm : 2^(d*q)+1-2^((d*q)/2+1) ≡ 2^d+1-2^(d/2+1) [MOD D] := by
-    apply (ZMod.natCast_eq_natCast_iff _ _ _).mp
-    push_cast [Nat.cast_sub (le (d*q) pm),Nat.cast_sub (le d dm)]
-    rw [power,half]
-  have um : 2^(d*q)+1+2^((d*q)/2+1) ≡ 2^d+1+2^(d/2+1) [MOD D] := by
-    apply (ZMod.natCast_eq_natCast_iff _ _ _).mp
-    push_cast
-    rw [power,half]
-  have prod : (2^d+1-2^(d/2+1))*(2^d+1+2^(d/2+1))=D := sign_product dm
-  have left := lm.of_dvd (prod ▸ dvd_mul_right _ _)
-  have right := um.of_dvd (prod ▸ dvd_mul_left _ _)
-  exact ⟨Nat.dvd_of_mod_eq_zero (Eq.trans left (Nat.mod_self _)),
-         Nat.dvd_of_mod_eq_zero (Eq.trans right (Nat.mod_self _))⟩
-
-/-- Both normalized Aurifeuillean factors are 1 modulo 12, so neither Jacobi symbol detects a witness. -/
-theorem signed_layer_symbols {q : ℕ} (qm : q%24=1) (k : ℕ) :
-    let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    l*u=((4^d)^q+1)/(4^d+1) ∧ l%12=1 ∧ u%12=1 ∧ jacobiSym 3 l=1 ∧ jacobiSym 3 u=1 := by
-  intro d l u
-  have q4 : q%4=1 := by omega
-  have d4 : d%4=1 := by dsimp [d]; rw [Nat.pow_mod,q4]; simp
-  have dq4 : d*q%4=1 := by rw [Nat.mul_mod,d4,q4]
-  obtain ⟨ld,ud⟩ := sign_divisors d4 (show q%8=1 by omega)
-  have leq := Nat.mul_div_cancel' ld
-  have ueq := Nat.mul_div_cancel' ud
-  change (2^d+1-2^(d/2+1))*l=_ at leq
-  change (2^d+1+2^(d/2+1))*u=_ at ueq
-  obtain ⟨lo,up⟩ := signs_mod d4
-  obtain ⟨lo',up'⟩ := signs_mod dq4
-  have left := congrArg (fun x : ℕ => x%12) leq
-  have right := congrArg (fun x : ℕ => x%12) ueq
-  change (_*l)%12=_%12 at left
-  change (_*u)%12=_%12 at right
-  rw [Nat.mul_mod,lo,lo'] at left
-  rw [Nat.mul_mod,up,up'] at right
-  have l1 : l%12=1 := by omega
-  have u1 : u%12=1 := by omega
-  refine ⟨?_,l1,u1,symbol_one l1,symbol_one u1⟩
-  have e : (4^d+1)*(l*u)=(4^d)^q+1 := by
-    rw [←sign_product d4,←pow_mul,←sign_product dq4,←leq,←ueq]
-    ring
-  rw [←e,Nat.mul_div_cancel_left _ (Nat.succ_pos _)]
-
-theorem whole_layer_symbol {q : ℕ} (qm : q%24=1) (k : ℕ) :
-    jacobiSym 3 (((4^(q^k))^q+1)/(4^(q^k)+1))=1 := by
-  obtain ⟨eq,left,right,_,_⟩ := signed_layer_symbols qm k
-  apply symbol_one
-  rw [←eq,Nat.mul_mod,left,right]
-
-/-- Squareness on the layer is equivalent to squareness on both normalized signs. -/
-theorem signed_square_iff {q : ℕ} (hp : q.Prime) (big : 5<q) (qm : q%24=1) (k : ℕ) :
-    let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    IsSquare (3:ZMod (((4^d)^q+1)/(4^d+1))) ↔
-      IsSquare (3:ZMod l) ∧ IsSquare (3:ZMod u) := by
-  intro d l u
-  let c := ((4^d)^q+1)/(4^d+1)
-  have eq : l*u=c := (signed_layer_symbols qm k).1
-  have pos : 1<c := (OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1.primitive_layer hp big k).1
-  change IsSquare (3:ZMod c) ↔ IsSquare (3:ZMod l) ∧ IsSquare (3:ZMod u)
-  refine ⟨fun h => ⟨three_descends (eq ▸ dvd_mul_right _ _) h,
-    three_descends (eq ▸ dvd_mul_left _ _) h⟩,?_⟩
-  rintro ⟨left,right⟩
-  apply (three_local_global (m:=c) (by omega)
-    (fun p pp hd => (layer_prime_data hp big pp k hd).1)).mpr
-  intro p pp hd
-  rw [←eq] at hd
-  exact (pp.dvd_mul.mp hd).elim (fun dv => three_descends dv left) (fun dv => three_descends dv right)
-private theorem sign_form {d : ℕ} (dm : d%4=1) :
-    let z := 4^(d/4)
-    2^d+1-2^(d/2+1) = 2*z*z+1-2*z ∧
-    2^d+1+2^(d/2+1) = 2*z*z+1+2*z := by
-  intro z
-  have pow : (2:ℕ)^d=2*z*z := by
-    rw [show d=(d/4*2)*2+1 by omega,pow_succ,pow_mul,pow_two]
-    have eq : (2:ℕ)^(d/4*2)=z := by dsimp [z]; rw [Nat.mul_comm (d/4) 2,pow_mul]; norm_num
-    rw [eq]; ring
-  have half : (2:ℕ)^(d/2+1)=2*z := by
-    rw [pow_succ,show d/2=2*(d/4) by omega,pow_mul]; dsimp [z]; ring
-  rw [pow,half]; exact ⟨rfl,rfl⟩
-
-private theorem increment_valuation {q d : ℕ} (qm : q%24=1) (big : 5<q) (dm : d%24=1) :
-    let z := 4^(d/4)
-    let t := 4^((d*q)/4)
-    0<z ∧ z<t ∧ z%9=1 ∧ t%9=1 ∧ padicValNat 3 (t-z)=1+padicValNat 3 (q-1) := by
-  intro z t
-  let b := q/4
-  have qeq : q=4*b+1 := by dsimp [b];omega
-  have bpos : 0<b := by dsimp [b];omega
-  have dpos : 0<d := by omega
-  have exp : d*q/4 = d/4+d*b := by rw [qeq,show d*(4*b+1)=d+4*(d*b) by ring];omega
-  have teq : t=z*4^(d*b) := by dsimp [z,t];rw [exp,pow_add]
-  have zp : 0<z := pow_pos (by decide) _
-  have large : 1<(4:ℕ)^(d*b) := Nat.one_lt_pow (Nat.mul_pos dpos bpos).ne' (by decide)
-  have inc : t-z=z*(4^(d*b)-1) := by rw [teq,Nat.mul_sub_one]
-  have residue (u : ℕ) (um : u%24=1) : (4^(u/4):ℕ)%9=1 := by
-    rw [show u/4=3*(u/12) by omega,pow_mul,Nat.pow_mod];norm_num
-  have dm' : (d*q)%24=1 := by rw [Nat.mul_mod,dm,qm]
-  have zr := residue d dm
-  have tr := residue (d*q) dm'
-  have qv : padicValNat 3 (q-1)=padicValNat 3 b := by
-    rw [show q-1=4*b by omega,padicValNat.mul (by decide) bpos.ne']; norm_num
-  have dv : padicValNat 3 d=0 := padicValNat.eq_zero_of_not_dvd (by omega)
-  have zv : padicValNat 3 z=0 := padicValNat.eq_zero_of_not_dvd (by change ¬3 ∣ 4^(d/4); omega)
-  have lift := padicValNat.pow_sub_pow (p:=3) (by decide) (x:=4) (y:=1) (by decide) (by decide)
-    (by decide) (Nat.mul_pos dpos bpos).ne'
-  rw [one_pow,padicValNat.mul dpos.ne' bpos.ne',dv,zero_add] at lift
-  refine ⟨zp,by rw [teq]; nlinarith,zr,tr,?_⟩
-  rw [inc,padicValNat.mul zp.ne' (by omega),zv,zero_add,lift,qv]
-  norm_num
-
-/-- The two signed primitive factors differ by one full 3-adic digit at every height. -/
-theorem signed_three_valuations {q : ℕ} (big : 5<q) (qm : q%24=1) (k : ℕ) :
-    let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    1<l ∧ 1<u ∧ padicValNat 3 (l-1)=1+padicValNat 3 (q-1) ∧
-      padicValNat 3 (u-1)=2+padicValNat 3 (q-1) ∧
-      3^(3+padicValNat 3 (q-1)) ∣ (u-1)+3*(l-1) := by
-  intro d l u
-  have dm : d%24=1 := by dsimp [d];rw [Nat.pow_mod,qm];simp
-  have dm' : (d*q)%24=1 := by rw [Nat.mul_mod,dm,qm]
-  let z := 4^(d/4)
-  let t := 4^(d*q/4)
-  obtain ⟨zp,tg,zr,tr,inc⟩ := increment_valuation qm big dm
-  change 0<z at zp
-  change z<t at tg
-  change z%9=1 at zr
-  change t%9=1 at tr
-  change padicValNat 3 (t-z)=_ at inc
-  obtain ⟨dl,du⟩ := sign_divisors (show d%4=1 by omega) (show q%8=1 by omega)
-  have leq := Nat.mul_div_cancel' dl
-  have ueq := Nat.mul_div_cancel' du
-  change _*l=_ at leq
-  change _*u=_ at ueq
-  obtain ⟨lf,uf⟩ := sign_form (show d%4=1 by omega)
-  obtain ⟨lf',uf'⟩ := sign_form (show (d*q)%4=1 by omega)
-  rw [lf,lf'] at leq
-  rw [uf,uf'] at ueq
-  let a := 2*z*z+1-2*z
-  let b := 2*z*z+1+2*z
-  change a*l = 2*t*t+1-2*t at leq
-  change b*u = 2*t*t+1+2*t at ueq
-  have az : a+2*z=2*z*z+1 := by dsimp [a]; have : 2*z≤2*z*z := Nat.le_mul_of_pos_right _ zp;omega
-  have at' : 2*t*t+1-2*t+2*t=2*t*t+1 := by have : 2*t≤2*t*t := Nat.le_mul_of_pos_right _ (by omega);omega
-  let h := t-z
-  have th : t=h+z := by dsimp [h];omega
-  have ap : 0<a := by nlinarith [Nat.le_mul_of_pos_right (2*z) zp]
-  have bp : 0<b := by dsimp [b];omega
-  have diffL : a*l=a+2*h*(t+z-1) := by
-    have f : t+z-1+1=t+z := by omega
-    have af : a*l+2*t=2*t*t+1 := by rw [leq];exact at'
-    have ef := congrArg (fun v : ℕ => 2*h*v) f
-    rw [th] at af ef ⊢
-    nlinarith only [af,az,ef]
-  have diffU : b*u=b+2*h*(t+z+1) := by
-    rw [ueq];dsimp [b];rw [th];ring
-  have hp : 0<h := by dsimp [h];omega
-  have gl : 1<l := by by_contra! bad;have e := Nat.mul_le_mul_left a bad; rw [Nat.mul_one] at e; have f := Nat.mul_pos (Nat.mul_pos (by decide : 0<2) hp) (show 0<t+z-1 by omega); omega
-  have gu : 1<u := by by_contra! bad;have e := Nat.mul_le_mul_left b bad; rw [Nat.mul_one] at e; have f := Nat.mul_pos (Nat.mul_pos (by decide : 0<2) hp) (show 0<t+z+1 by omega); omega
-  have eql : a*(l-1)=2*h*(t+z-1) := by rw [Nat.mul_sub_one,diffL];omega
-  have equ : b*(u-1)=2*h*(t+z+1) := by rw [Nat.mul_sub_one,diffU];omega
-  have unitL : ¬3∣a := by
-    have e := (signs_mod (show d%4=1 by omega)).1
-    rw [lf] at e
-    change a%12=1 at e
-    omega
-  have unitU : ¬3∣b := by
-    have e := (signs_mod (show d%4=1 by omega)).2
-    rw [uf] at e
-    change b%12=5 at e
-    omega
-  have one : padicValNat 3 (t+z+1)=1 := by
-    have nz : t+z+1≠0 := by omega
-    have lo := (padicValNat_dvd_iff_le (p:=3) (n:=1) nz).mp (by simp;omega)
-    have hi : ¬2≤padicValNat 3 (t+z+1) := by
-      rw [←padicValNat_dvd_iff_le nz]; norm_num;omega
-    omega
-  have vl := congrArg (padicValNat 3) eql
-  have vu := congrArg (padicValNat 3) equ
-  rw [padicValNat.mul ap.ne' (by omega),padicValNat.mul (Nat.mul_pos (by decide) hp).ne' (by omega),
-    padicValNat.mul (by decide) hp.ne',padicValNat.eq_zero_of_not_dvd unitL,
-    padicValNat.eq_zero_of_not_dvd (show ¬3∣t+z-1 by omega)] at vl
-  rw [padicValNat.mul bp.ne' (by omega),padicValNat.mul (Nat.mul_pos (by decide) hp).ne' (by omega),
-    padicValNat.mul (by decide) hp.ne',padicValNat.eq_zero_of_not_dvd unitU,one] at vu
-  change padicValNat 3 h=_ at inc
-  rw [padicValNat.eq_zero_of_not_dvd (show ¬(3:ℕ)∣2 by decide)] at vl vu
-  norm_num at vl vu
-  refine ⟨gl,gu,by omega,by omega,?_⟩
-  have a9 : a%9=1 := by
-    have e := congrArg (fun v : ℕ => (v : ZMod 9)) az
-    have z9 := (ZMod.natCast_eq_natCast_iff z 1 9).mpr (by exact zr)
-    push_cast at e z9
-    rw [z9] at e
-    apply (ZMod.natCast_eq_natCast_iff a 1 9).mp
-    linear_combination e
-  have b9 : b%9=5 := by dsimp [b]; simp [Nat.add_mod,Nat.mul_mod,zr]
-  let B := a*(t+z+1)+3*b*(t+z-1)
-  have bdiv : 9 ∣ B := by
-    have tm : (t+z+1)%9=3 := by omega
-    have tn : (t+z-1)%9=1 := by omega
-    change 9∣a*(t+z+1)+3*b*(t+z-1)
-    apply Nat.dvd_of_mod_eq_zero
-    rw [Nat.add_mod,Nat.mul_mod a, a9,tm,Nat.mul_mod (3*b),tn,Nat.mul_mod 3 b,b9]
-  let w := padicValNat 3 (q-1)
-  have hh : 3^(1+w) ∣ h := (padicValNat_dvd_iff_le (p:=3) hp.ne').mpr inc.ge
-  have product : a*b*((u-1)+3*(l-1))=h*B*2 := by
-    calc
-      _ = a*(b*(u-1))+3*b*(a*(l-1)) := by ring
-      _ = _ := by rw [equ,eql];dsimp [B];ring
-  have dvd : 3^(3+w) ∣ a*b*((u-1)+3*(l-1)) := by
-    rw [product]
-    apply dvd_mul_of_dvd_left
-    rw [show 3+w=1+w+2 by omega,pow_add]
-    exact Nat.mul_dvd_mul hh bdiv
-  have cop : Nat.Coprime (3^(3+w)) (a*b) :=
-    (((Nat.prime_three.coprime_iff_not_dvd.mpr unitL).mul_right
-        (Nat.prime_three.coprime_iff_not_dvd.mpr unitU))).pow_left _
-  exact cop.dvd_of_dvd_mul_left dvd
-
-/-- For a product of split primes, some maximal prime power has
-3-adic depth no greater than that of the product. This includes repeated primes. -/
-private theorem split_divisor_depth {s : ℕ} (sg : 1<s)
-    (split : ∀ p, p.Prime → p∣s → p%3=1) :
-    ∃ p : ℕ, p.Prime ∧ p∣s ∧ p%3=1 ∧
-      padicValNat 3 (p-1)+padicValNat 3 (s.factorization p) ≤ padicValNat 3 (s-1) := by
+/-- The two linear forms remove one residue at p dividing j and two otherwise. -/
+theorem prime_root_count (j p : ℕ) (hp : p.Prime) :
+    Nat.card {x : ZMod p // x*((j:ZMod p)*x+1)=0} =
+      (if p ∣ j then 1 else 2) := by
   classical
-  let v := padicValNat 3 (s-1)
-  let m := 3^(v+1)
-  have sn : s≠0 := by omega
-  by_contra none
-  have each (p : ℕ) (mem : p∈s.primeFactors) :
-      ((p^(s.factorization p):ℕ):ZMod m)=1 := by
-    obtain ⟨pp,hd,_⟩ := Nat.mem_primeFactors.mp mem
-    have res := split p pp hd
-    have large : v+1 ≤ padicValNat 3 (p-1)+padicValNat 3 (s.factorization p) := by
-      by_contra! small
-      exact none ⟨p,pp,hd,res,by change _≤v;omega⟩
-    have pos := pp.factorization_pos_of_dvd sn hd
-    have pg := pp.one_lt
-    have g := Nat.one_lt_pow pos.ne' pg
-    have lv := padicValNat.pow_sub_pow (p:=3) (by decide) (y:=1) pg
-      (by omega) (by omega) pos.ne'
-    rw [one_pow] at lv
-    have dvd : m∣p^(s.factorization p)-1 :=
-      (padicValNat_dvd_iff_le (p:=3) (by omega : p^(s.factorization p)-1≠0)).mpr (lv ▸ large)
-    simpa using (ZMod.natCast_eq_natCast_iff _ 1 m).mpr ((Nat.modEq_iff_dvd' g.le).mpr dvd).symm
-  have prod := congrArg (fun z : ℕ => (z:ZMod m)) (Nat.prod_factorization_pow_eq_self sn)
-  change ((∏ p ∈ s.factorization.support,p^(s.factorization p):ℕ):ZMod m)=(s:ZMod m) at prod
-  rw [Nat.cast_prod] at prod
-  have ones := Finset.prod_eq_one (s:=s.factorization.support)
-    (f:=fun p => ((p^(s.factorization p):ℕ):ZMod m)) (fun p hp => each p (by simpa using hp))
-  rw [ones] at prod
-  have e := (ZMod.natCast_eq_natCast_iff 1 s m).mp (by simpa using prod)
-  have hi := (padicValNat_dvd_iff_le (p:=3) (by omega : s-1≠0)).mp ((Nat.modEq_iff_dvd' sg.le).mp e)
-  change v+1≤v at hi
-  omega
+  have : Fact p.Prime := ⟨hp⟩
+  rw [Nat.card_eq_fintype_card, Fintype.card_subtype]
+  by_cases hd : p ∣ j
+  · have hz := (ZMod.natCast_eq_zero_iff j p).mpr hd
+    have sing : Finset.univ.filter (fun x : ZMod p => x*(j*x+1)=0) = {0} := by
+      ext x; simp [hz]
+    rw [sing,if_pos hd,Finset.card_singleton]
+  · have nz : (j:ZMod p) ≠ 0 := fun h => hd ((ZMod.natCast_eq_zero_iff j p).mp h)
+    have roots : Finset.univ.filter (fun x : ZMod p => x*(j*x+1)=0) =
+        {0,-(j:ZMod p)⁻¹} := by
+      ext x
+      simp only [Finset.mem_filter,Finset.mem_univ,true_and,Finset.mem_insert,
+        Finset.mem_singleton,mul_eq_zero]
+      apply or_congr_right
+      constructor
+      · intro h
+        field_simp
+        linear_combination h
+      · rintro rfl
+        field_simp
+        ring
+    rw [roots,if_neg hd]
+    simp [nz]
 
-theorem signed_split_primes {q : ℕ} (hq : q.Prime) (big : 5<q) (qm : q%24=1) (k : ℕ) :
-    let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    IsSquare (3:ZMod (((4^d)^q+1)/(4^d+1))) →
-    (∃ p : ℕ, p.Prime ∧ p∣l ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (l.factorization p) ≤ 1+padicValNat 3 (q-1)) ∧
-    (∃ p : ℕ, p.Prime ∧ p∣u ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (u.factorization p) ≤ 2+padicValNat 3 (q-1)) := by
-  intro d l u sq
-  let c := ((4^d)^q+1)/(4^d+1)
-  have eq : l*u=c := (signed_layer_symbols qm k).1
-  have split (p : ℕ) (pp : p.Prime) (hd : p∣c) : p%3=1 := by
-    obtain ⟨big',four,_⟩ := layer_prime_data hq big pp k hd
-    exact (three_reciprocity pp big' four).mp (three_descends hd sq)
-  obtain ⟨lg,ug,lv,uv,_⟩ := signed_three_valuations big qm k
-  change 1<l at lg
-  change 1<u at ug
-  change padicValNat 3 (l-1)=_ at lv
-  change padicValNat 3 (u-1)=_ at uv
-  rw [←lv,←uv]
-  exact ⟨split_divisor_depth lg (fun p pp hd => split p pp (hd.trans (eq ▸ dvd_mul_right _ _))),
-    split_divisor_depth ug (fun p pp hd => split p pp (hd.trans (eq ▸ dvd_mul_left _ _)))⟩
+/-- Chinese remaindering gives the exact number of roots for every squarefree
+sieving modulus, including slopes that share prime factors with the modulus. -/
+theorem squarefree_root_count (j d : ℕ) (sf : Squarefree d) :
+    Nat.card {x : ZMod d // x*((j:ZMod d)*x+1)=0} =
+      ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2) := by
+  classical
+  let I := ↥d.primeFactors
+  let f : I → ℕ := Subtype.val
+  have cop : Pairwise (fun i k : I => (f i).Coprime (f k)) := by
+    intro i k ne
+    exact (Nat.coprime_primes (Nat.prime_of_mem_primeFactors i.2)
+      (Nat.prime_of_mem_primeFactors k.2)).mpr (fun h => ne (Subtype.ext h))
+  have prod : (∏ i : I, f i) = d := by
+    exact (Finset.prod_attach d.primeFactors (fun p => p)).trans (Nat.prod_primeFactors_of_squarefree sf)
+  let e : ZMod d ≃+* (∀ i : I, ZMod (f i)) :=
+    (ZMod.ringEquivCongr prod.symm).trans (ZMod.prodEquivPi f cop)
+  have loc (x : ZMod d) : x*(j*x+1)=0 ↔ ∀ i : I, e x i*(j*e x i+1)=0 := by
+    have eq := e.injective.eq_iff (a:=x*(j*x+1)) (b:=0)
+    rw [map_mul,map_add,map_mul,map_natCast,map_one,map_zero] at eq
+    exact eq.symm.trans funext_iff
+  let eqv : {x : ZMod d // x*(j*x+1)=0} ≃ (∀ i : I, {x : ZMod (f i) // x*(j*x+1)=0}) :=
+    (e.toEquiv.subtypeEquiv (p:=fun x : ZMod d => x*(j*x+1)=0) (q:=fun y : (∀ i : I, ZMod (f i)) => ∀ i : I, y i*(j*y i+1)=0) loc).trans (Equiv.subtypePiEquivPi (p:=fun (i : I) (x : ZMod (f i)) => x*(j*x+1)=0))
+  rw [Nat.card_congr eqv, Nat.card_pi]
+  calc
+    _ = ∏ i : I, (if f i ∣ j then 1 else 2) := Finset.prod_congr rfl (fun i _ => prime_root_count j _ (Nat.prime_of_mem_primeFactors i.2))
+    _ = _ := Finset.prod_attach d.primeFactors (fun p => if p ∣ j then 1 else 2)
 
-/-- Every prime newly introduced by cubing the exponent splits modulo 3.
-This holds for arbitrary x ≥ 1 when p is 2 modulo 3. -/
-theorem cubic_cofactor_excludes {p : ℕ} (pp : p.Prime) (res : p%3=2)
-    {x : ℕ} (xp : 0<x) : ¬p∣x*x+1-x := by
-  let : Fact p.Prime := ⟨pp⟩
-  intro dv
-  have le : x≤x*x+1 := by have := Nat.le_mul_of_pos_right x xp; omega
-  have e := (ZMod.natCast_eq_zero_iff _ _).mpr dv
-  rw [Nat.cast_sub le] at e
-  push_cast at e
-  let z : ZMod p := -(x:ZMod p)
-  have cube : z^3=1 := by dsimp [z];linear_combination (-(x:ZMod p)-1)*e
-  have nz : z≠0 := by intro eq;rw [eq] at cube;norm_num at cube
-  have fermat := ZMod.pow_card_sub_one_eq_one nz
-  have idx : 3*((2*p-1)/3)=(p-1)*2+1 := by have := pp.two_le;omega
-  have zz : z=1 := by
-    have h := congrArg (fun n : ℕ => z^n) idx
-    change z^(3*((2*p-1)/3))=z^((p-1)*2+1) at h
-    rw [pow_mul,cube,one_pow,pow_succ,pow_mul,fermat,one_pow,one_mul] at h
-    exact h.symm
-  have three : (3:ZMod p)=0 := by dsimp [z] at zz;linear_combination e+((x:ZMod p)-2)*zz
-  have pd := (ZMod.natCast_eq_zero_iff 3 p).mp (by simpa using three)
-  have eq := (Nat.prime_dvd_prime_iff_eq pp Nat.prime_three).mp pd
-  omega
+/-- On a dyadic shell a counting estimate bounds every truncated reciprocal sum.
+The denominator (h+1)(h+2) makes the sum telescope exactly. -/
+theorem dyadic_mass (P : ℕ → Prop) [DecidablePred P] (C : ℕ)
+    (bound : ∀ h : ℕ,
+      ((Finset.Ico (2^h) (2^(h+1))).filter P).card * ((h+1)*(h+2)) ≤ C*2^h)
+    (n : ℕ) (A : Finset ℕ) (inside : ∀ l ∈ A, 0 < l ∧ l < 2^n ∧ P l) :
+    (∑ l ∈ A, (1:ℚ)/l) ≤ C - C/((n:ℚ)+1) := by
+  classical
+  induction n generalizing A with
+  | zero =>
+    have empty : A = ∅ := Finset.eq_empty_iff_forall_notMem.mpr (by
+      intro l hl
+      have v := inside l hl
+      simp only [pow_zero] at v
+      omega)
+    simp [empty]
+  | succ n ih =>
+    let lo := A.filter (fun l => l < 2^n)
+    let hi := A.filter (fun l => ¬ l < 2^n)
+    have lower := ih lo (by
+      intro l hl
+      obtain ⟨mem,lt⟩ := Finset.mem_filter.mp hl
+      exact ⟨(inside l mem).1,lt,(inside l mem).2.2⟩)
+    have sub : hi ⊆ (Finset.Ico (2^n) (2^(n+1))).filter P := by
+      intro l hl
+      obtain ⟨mem,ge⟩ := Finset.mem_filter.mp hl
+      have h := inside l mem
+      exact Finset.mem_filter.mpr ⟨Finset.mem_Ico.mpr ⟨by omega,h.2.1⟩,h.2.2⟩
+    have cnt := (Nat.mul_le_mul_right ((n+1)*(n+2)) (Finset.card_le_card sub)).trans (bound n)
+    have rat : (hi.card:ℚ)*(((n:ℚ)+1)*(n+2)) ≤ C*(2:ℚ)^n := by exact_mod_cast cnt
+    have shell : (∑ l ∈ hi, (1:ℚ)/l) ≤ hi.card/(2:ℚ)^n := by
+      calc
+        _ ≤ ∑ l ∈ hi, 1/(2:ℚ)^n := by
+          apply Finset.sum_le_sum
+          intro l hl
+          have ge : 2^n ≤ l := le_of_not_gt (Finset.mem_filter.mp hl).2
+          exact one_div_le_one_div_of_le (by positivity) (by exact_mod_cast ge)
+        _ = _ := by simp [div_eq_mul_inv]
+    have est : (hi.card:ℚ)/(2:ℚ)^n ≤ C/(((n:ℚ)+1)*(n+2)) :=
+      (div_le_div_iff₀ (by positivity) (by positivity)).mpr rat
+    have split : (∑ l ∈ lo, (1:ℚ)/l)+(∑ l ∈ hi, (1:ℚ)/l) = ∑ l ∈ A, (1:ℚ)/l :=
+      Finset.sum_filter_add_sum_filter_not A _ _
+    rw [←split]
+    calc
+      _ ≤ C-C/((n:ℚ)+1)+C/(((n:ℚ)+1)*(n+2)) := add_le_add lower (shell.trans est)
+      _ = _ := by push_cast; field_simp; ring
 
-theorem cube_height_preserves_valuation {p : ℕ} (pp : p.Prime) (res : p%3=2)
-    {x : ℕ} (xp : 0<x) (s : ℕ) :
-    padicValNat p (x^(3^s)+1)=padicValNat p (x+1) := by
-  let : Fact p.Prime := ⟨pp⟩
-  induction s with
-  | zero => simp
-  | succ s ih =>
-    rw [pow_succ,pow_mul]
-    let t := x^(3^s)
-    have tp : 0<t := pow_pos xp _
-    have sq := Nat.le_mul_of_pos_right t tp
-    have pos : 0<t*t+1-t := by omega
-    have ident : t^3+1=(t+1)*(t*t+1-t) := by
-      have e : t*t+1-t+t=t*t+1 := by omega
-      nlinarith only [congrArg (fun n : ℕ => (t+1)*n) e]
-    change padicValNat p (t^3+1)=_
-    rw [ident,padicValNat.mul (Nat.succ_ne_zero _) pos.ne',
-      padicValNat.eq_zero_of_not_dvd (cubic_cofactor_excludes pp res tp),add_zero]
-    exact ih
+theorem pair_mass (j C : ℕ)
+    (bound : ∀ h : ℕ, ((Finset.Ico (2^h) (2^(h+1))).filter
+      (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card * ((h+1)*(h+2)) ≤ C*2^h)
+    (A : Finset ℕ) (pr : ∀ l ∈ A, l.Prime) :
+    (∑ l ∈ A, if (j*l+1).Prime then (1:ℚ)/l else 0) ≤ C := by
+  classical
+  let T := A.filter (fun l => (j*l+1).Prime)
+  let n := T.sup id + 1
+  have inside (l : ℕ) (hl : l ∈ T) : 0 < l ∧ l < 2^n ∧ l.Prime ∧ (j*l+1).Prime := by
+    have p := pr l (Finset.mem_filter.mp hl).1
+    have le : l ≤ T.sup id := Finset.le_sup (f:=id) hl
+    exact ⟨p.pos, lt_trans (Nat.lt_succ_of_le le) (Nat.lt_two_pow_self (n:=n)),
+      p,(Finset.mem_filter.mp hl).2⟩
+  have mass := dyadic_mass _ C bound n T inside
+  rw [←Finset.sum_filter]
+  exact mass.trans (sub_le_self _ (by positivity))
 
-/-- Every 2 modulo 3 prime has exactly the same multiplicity in the
-primitive q layer after any number of triplings of the exponent. -/
-theorem expanded_layer_valuation {q p : ℕ} (hq : q.Prime) (big : 5<q)
-    (pp : p.Prime) (res : p%3=2) (k s : ℕ) :
-    let x := 4^(q^k)
-    let y := x^(3^s)
-    padicValNat p ((y^q+1)/(y+1)) = padicValNat p ((x^q+1)/(x+1)) := by
-  intro x y
-  let : Fact p.Prime := ⟨pp⟩
-  have xp : 0<x := pow_pos (by decide) _
-  have ident (t : ℕ) : (t+1)*((t^q+1)/(t+1))=t^q+1 := by
-    apply Nat.mul_div_cancel'
-    simpa using (hq.odd_of_ne_two (by omega)).nat_add_dvd_pow_add_pow t 1
-  have pos (t : ℕ) : (t^q+1)/(t+1) ≠ 0 := by
-    intro e
-    have v := ident t
-    rw [e,Nat.mul_zero] at v
-    omega
-  have value (t : ℕ) := congrArg (padicValNat p) (ident t)
-  have value' (t : ℕ) : padicValNat p (t+1)+padicValNat p ((t^q+1)/(t+1))=padicValNat p (t^q+1) := by
-    rw [←value t,padicValNat.mul (Nat.succ_ne_zero _) (pos t)]
-  have den : padicValNat p (y+1)=padicValNat p (x+1) := cube_height_preserves_valuation pp res xp s
-  have num : padicValNat p (y^q+1)=padicValNat p (x^q+1) := by
-    dsimp only [y]
-    rw [←pow_mul,Nat.mul_comm (3^s) q,pow_mul]
-    exact cube_height_preserves_valuation pp res (pow_pos xp q) s
-  have left := value' y
-  have right := value' x
-  omega
+def H1 : Prop := ∀ j : ℕ, j%6=4 → ∃ C : ℕ, ∀ h : ℕ,
+    ((Finset.Ico (2^h) (2^(h+1))).filter
+      (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card * ((h+1)*(h+2)) ≤ C*2^h
 
-theorem expanded_witness_iff {q : ℕ} (hq : q.Prime) (big : 5<q) (k s : ℕ) :
-    let x := 4^(q^k)
-    let y := x^(3^s)
-    (∃ p : ℕ, p.Prime ∧ p%3=2 ∧ p∣((y^q+1)/(y+1))) ↔
-      ¬ IsSquare (3 : ZMod ((x^q+1)/(x+1))) := by
-  intro x y
-  let c := (x^q+1)/(x+1)
-  let b := (y^q+1)/(y+1)
-  have pos (t : ℕ) : (t^q+1)/(t+1) ≠ 0 := by
-    have dv : t+1∣t^q+1 := by simpa using (hq.odd_of_ne_two (by omega)).nat_add_dvd_pow_add_pow t 1
-    have e := Nat.mul_div_cancel' dv
-    intro bad
-    rw [bad,Nat.mul_zero] at e
-    omega
-  have same {p : ℕ} (pp : p.Prime) (res : p%3=2) : p∣b ↔ p∣c := by
-    have eq := expanded_layer_valuation hq big pp res k s
-    change padicValNat p b=padicValNat p c at eq
-    simpa using (show p^1∣b ↔ p^1∣c by
-      rw [padicValNat_dvd_iff_le_of_ne_one pp.ne_one (pos y),
-        padicValNat_dvd_iff_le_of_ne_one pp.ne_one (pos x),eq])
-  have roots := three_local_global (m:=c) (Nat.pos_of_ne_zero (pos x))
-    (fun p pp hd => (layer_prime_data hq big pp k hd).1)
-  constructor
-  · rintro ⟨p,pp,res,dv⟩ sq
-    have hd := (same pp res).mp dv
-    obtain ⟨pg,four,_⟩ := layer_prime_data hq big pp k hd
-    have one := (three_reciprocity pp pg four).mp (roots.mp sq p pp hd)
-    omega
-  · intro noRoot
-    have neg := roots.not.mp noRoot
-    push Not at neg
-    obtain ⟨p,pp,hd,ns⟩ := neg
-    obtain ⟨pg,four,_⟩ := layer_prime_data hq big pp k hd
-    have other := mt (three_reciprocity pp pg four).mpr ns
-    have nz : p%3≠0 := by
-      intro z
-      have eq := (Nat.prime_dvd_prime_iff_eq Nat.prime_three pp).mp (Nat.dvd_of_mod_eq_zero z)
-      omega
-    have res : p%3=2 := by omega
-    exact ⟨p,pp,res,(same pp res).mpr hd⟩
-
-/-- For primes that are 1 modulo 5 the base-prime exclusion is automatic. -/
-def H1 : Prop := ∀ q : ℕ, q.Prime → 100000 < q → q % 24 = 1 → q % 5 = 1 →
-    (∀ k : ℕ, let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    (∃ p : ℕ, p.Prime ∧ p∣l ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (l.factorization p) ≤ 1+padicValNat 3 (q-1)) ∧
-    (∃ p : ℕ, p.Prime ∧ p∣u ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (u.factorization p) ≤ 2+padicValNat 3 (q-1))) → ∃ k s p : ℕ, p.Prime ∧ p%3=2 ∧ p ∣ ((((4^(q^k))^(3^s))^q+1)/((4^(q^k))^(3^s)+1))
-
-/-- The other primes retain the upstream exclusion. -/
-def H2 : Prop := ∀ q : ℕ, q.Prime → 100000 < q → q % 24 = 1 → q % 5 ≠ 1 →
-    (∀ j : ℕ, 0 < j → ¬(4*q^j+1).Prime) → (∀ k : ℕ, let d := q^k
-    let l := (2^(d*q)+1-2^((d*q)/2+1))/(2^d+1-2^(d/2+1))
-    let u := (2^(d*q)+1+2^((d*q)/2+1))/(2^d+1+2^(d/2+1))
-    (∃ p : ℕ, p.Prime ∧ p∣l ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (l.factorization p) ≤ 1+padicValNat 3 (q-1)) ∧
-    (∃ p : ℕ, p.Prime ∧ p∣u ∧ p%3=1 ∧ padicValNat 3 (p-1)+padicValNat 3 (u.factorization p) ≤ 2+padicValNat 3 (q-1))) → ∃ k s p : ℕ, p.Prime ∧ p%3=2 ∧ p ∣ ((((4^(q^k))^(3^s))^q+1)/((4^(q^k))^(3^s)+1))
+def H2 : Prop := ∀ q : ℕ, q.Prime → 100000 < q → q%24=1 →
+    (∀ j : ℕ, 0 < j → ¬(4*q^j+1).Prime) → ∃ B : ℕ, ∀ M : ℚ, ∃ A : Finset ℕ,
+    (∀ ℓ ∈ A, ℓ.Prime ∧ 2 < ℓ ∧ ℓ%3=1 ∧
+      ∃ k p : ℕ, p.Prime ∧ 2 < p ∧ p%3=2 ∧ p ≤ B*ℓ+1 ∧
+        let y := (4^(q^k))^ℓ
+        p ∣ (y^q+1)/(y+1)) ∧ M < ∑ l ∈ A, (1:ℚ)/l
 
 theorem main : H1 → H2 → OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1_H1_R1_H2_R1.H2 := by
-  intro left right q hp big qm nb
-  apply (square_criterion hp (by omega) qm nb).mpr
+  intro sieve supply q qp big qm nb
+  obtain ⟨B,rich⟩ := supply q qp big qm nb
   classical
-  by_contra! sq
-  have cond := fun k => signed_split_primes hp (by omega) qm k (sq k)
-  by_cases mod5 : q%5=1
-  · obtain ⟨k,t,p,pr,res,hd⟩ := left q hp big qm mod5 cond
-    exact (expanded_witness_iff hp (by omega) k t).mp ⟨p,pr,res,hd⟩ (sq k)
-  · obtain ⟨k,t,p,pr,res,hd⟩ := right q hp big qm mod5 nb cond
-    exact (expanded_witness_iff hp (by omega) k t).mp ⟨p,pr,res,hd⟩ (sq k)
-
-private theorem noBasePrime {q : ℕ} (hq : 100000 < q) (hm : q % 5 = 1)
-    {j : ℕ} (hj : 0 < j) : ¬ (4*q^j+1).Prime := by
-  have residue : q^j % 5 = 1 := by rw [Nat.pow_mod, hm]; simp
-  have factor : 5 ∣ 4*q^j+1 := Nat.dvd_of_mod_eq_zero (by omega)
-  obtain ⟨i,rfl⟩ := Nat.exists_eq_succ_of_ne_zero (by omega : j ≠ 0)
-  have pos : 0 < q^i := pow_pos (by omega) _
-  intro hp
-  have eq := (Nat.prime_dvd_prime_iff_eq (by decide : Nat.Prime 5) hp).mp factor
-  rw [pow_succ] at eq
-  nlinarith
-
-
-/-- The two residual statements are jointly equivalent to the exact parent. -/
-theorem split_iff : OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1_H1_R1_H2_R1.H2 ↔ H1 ∧ H2 := by
-  constructor
-  · intro parent
-    constructor
-    · intro q hp big qm five _
-      have nb := fun j hj => noBasePrime big five (j:=j) hj
-      obtain ⟨k,ns⟩ := (square_criterion hp (by omega) qm nb).mp (parent q hp big qm nb)
-      obtain ⟨p,pr,res,hd⟩ := (expanded_witness_iff hp (by omega) k 0).mpr ns
-      exact ⟨k,0,p,pr,res,hd⟩
-    · intro q hp big qm _ nb _
-      obtain ⟨k,ns⟩ := (square_criterion hp (by omega) qm nb).mp (parent q hp big qm nb)
-      obtain ⟨p,pr,res,hd⟩ := (expanded_witness_iff hp (by omega) k 0).mpr ns
-      exact ⟨k,0,p,pr,res,hd⟩
-  · rintro ⟨one,other⟩
-    exact main one other
+  let J := (Finset.range (B+1)).filter (fun j => j%6=4)
+  let C := fun j => if h : j%6=4 then (sieve j h).choose else 0
+  obtain ⟨A,hits,large⟩ := rich (∑ j ∈ J, (C j : ℚ))
+  have cap : (∑ j ∈ J, ∑ l ∈ A, if (j*l+1).Prime then (1:ℚ)/l else 0) ≤
+      ∑ j ∈ J, (C j : ℚ) := by
+    apply Finset.sum_le_sum
+    intro j hj
+    have res : j%6=4 := (Finset.mem_filter.mp hj).2
+    apply pair_mass j (C j) _ A (fun l hl => (hits l hl).1)
+    simpa [C,res] using (sieve j res).choose_spec
+  obtain ⟨k,p,pp,pg,res,d⟩ := (excess_iff (qp.odd_of_ne_two (by omega))).mp
+    ⟨B,A,hits,lt_of_le_of_lt cap large⟩
+  obtain ⟨pb,p4,_⟩ := layer_prime_data qp (by omega) pp k d
+  apply (square_criterion qp (by omega) qm nb).mpr
+  refine ⟨k,fun sq => ?_⟩
+  have one := (three_reciprocity pp pb p4).mp (three_descends d sq)
+  omega
 
 end OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1_H1_R1_H2_R1_H2_R1
