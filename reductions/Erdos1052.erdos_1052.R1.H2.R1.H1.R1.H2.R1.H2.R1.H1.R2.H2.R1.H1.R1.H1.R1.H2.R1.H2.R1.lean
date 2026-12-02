@@ -605,6 +605,171 @@ theorem squarefree_root_count (j d : ℕ) (sf : Squarefree d) :
     _ = ∏ i : I, (if f i ∣ j then 1 else 2) := Finset.prod_congr rfl (fun i _ => prime_root_count j _ (Nat.prime_of_mem_primeFactors i.2))
     _ = _ := Finset.prod_attach d.primeFactors (fun p => if p ∣ j then 1 else 2)
 
+private theorem interval_append (j d a n m : ℕ) :
+    (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a (n+m) =
+      (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a n + (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d (a+n) m := by
+  dsimp only
+  rw [Finset.sum_range_add]
+  simp only [Nat.add_assoc]
+
+/-- Every complete block has the exact CRT root count, regardless of its start. -/
+theorem whole_interval (j d a : ℕ) (sf : Squarefree d) :
+    (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a d = ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2) := by
+  classical
+  let : NeZero d := ⟨sf.ne_zero⟩
+  rw [← squarefree_root_count j d sf, Nat.card_eq_fintype_card, Fintype.card_subtype]
+  dsimp only
+  rw [← Finset.sum_filter]
+  simp only [Finset.sum_const, nsmul_eq_mul, mul_one]
+  let f (i : ℕ) := (a:ZMod d) + (i:ZMod d)
+  have hit (i : ℕ) : d ∣ (a+i)*(j*(a+i)+1) ↔ f i*((j:ZMod d)*f i+1)=0 := by
+    rw [← ZMod.natCast_eq_zero_iff]
+    simp [f]
+  apply Finset.card_bij (fun i _ => f i)
+  · intro i hi
+    exact Finset.mem_filter.mpr ⟨Finset.mem_univ _, (hit i).mp (Finset.mem_filter.mp hi).2⟩
+  · intro i hi k hk eq
+    have h := congrArg ZMod.val (add_left_cancel (show (a:ZMod d)+i=a+k from eq))
+    simpa [ZMod.val_natCast_of_lt (Finset.mem_range.mp (Finset.mem_filter.mp hi).1),
+      ZMod.val_natCast_of_lt (Finset.mem_range.mp (Finset.mem_filter.mp hk).1)] using h
+  · intro x hx
+    let y := x - (a:ZMod d)
+    have hy : f y.val = x := by simp [f,y]
+    exact ⟨y.val, Finset.mem_filter.mpr ⟨Finset.mem_range.mpr y.val_lt,
+      (hit _).mpr (hy ▸ (Finset.mem_filter.mp hx).2)⟩, hy⟩
+
+/-- A partial final block contributes between zero and one complete block of roots. -/
+theorem interval_bracket (j d a n : ℕ) (sf : Squarefree d) :
+    let rho := ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2)
+    (n/d)*rho ≤ (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a n ∧
+      (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a n ≤ (n/d+1)*rho := by
+  let intervalCount := (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ))
+  let rho := ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2)
+  change (n/d)*rho ≤ _ ∧ _ ≤ (n/d+1)*rho
+  have blocks (k : ℕ) : intervalCount j d a (k*d) = k*rho := by
+    induction k with
+    | zero => simp [intervalCount]
+    | succ k ih =>
+      rw [Nat.succ_mul]
+      calc
+        _ = intervalCount j d a (k*d) + intervalCount j d (a+k*d) d := interval_append j d a (k*d) d
+        _ = _ := by rw [ih, show intervalCount j d (a+k*d) d = rho from whole_interval j d _ sf, Nat.succ_mul]
+  have mono (u v : ℕ) (uv : u ≤ v) : intervalCount j d a u ≤ intervalCount j d a v := by
+    obtain ⟨w,rfl⟩ := Nat.exists_eq_add_of_le uv
+    exact (Nat.le_add_right _ _).trans_eq (interval_append j d a u w).symm
+  rw [← blocks, ← blocks]
+  exact ⟨mono _ _ (Nat.div_mul_le_self n d),
+    mono _ _ (by have := Nat.mod_lt n (Nat.pos_of_ne_zero sf.ne_zero)
+                 have := Nat.div_add_mod n d
+                 rw [Nat.add_mul, Nat.mul_comm (n/d) d, one_mul]; omega)⟩
+
+/-- The absolute error from the sieve density is at most one unit per
+root class, uniformly in both the interval endpoints and the modulus. -/
+theorem interval_remainder (j d a n : ℕ) (sf : Squarefree d) :
+    let rho : ℕ := ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2)
+    |((fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ)) j d a n : ℚ) - n*(rho:ℚ)/d| ≤ rho := by
+  let intervalCount := (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ))
+  let rho : ℕ := ∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2)
+  change |(intervalCount j d a n : ℚ) - n*(rho:ℚ)/d| ≤ rho
+  obtain ⟨lo,hi⟩ := interval_bracket j d a n sf
+  change (n/d)*rho ≤ _ at lo
+  change _ ≤ (n/d+1)*rho at hi
+  have lower : ((n/d:ℕ):ℚ)*rho ≤ (intervalCount j d a n:ℚ) := by exact_mod_cast lo
+  have upper : (intervalCount j d a n:ℚ) ≤ (((n/d:ℕ):ℚ)+1)*rho := by exact_mod_cast hi
+  have dpos : (0:ℚ) < d := by exact_mod_cast Nat.pos_of_ne_zero sf.ne_zero
+  have left : ((n/d:ℕ):ℚ)*d ≤ (n:ℚ) := by exact_mod_cast Nat.div_mul_le_self n d
+  have rightNat : n ≤ (n/d+1)*d := by
+    have := Nat.mod_lt n (Nat.pos_of_ne_zero sf.ne_zero)
+    have := Nat.div_add_mod n d
+    rw [Nat.add_mul,Nat.mul_comm (n/d) d,one_mul]; omega
+  have right : (n:ℚ) ≤ (((n/d:ℕ):ℚ)+1)*d := by exact_mod_cast rightNat
+  have hL := mul_le_mul_of_nonneg_right ((le_div_iff₀ dpos).mpr left) (Nat.cast_nonneg (α:=ℚ) rho)
+  have hR := mul_le_mul_of_nonneg_right ((div_le_iff₀ dpos).mpr right) (Nat.cast_nonneg (α:=ℚ) rho)
+  rw [show (n:ℚ)*rho/d = (n/d:ℚ)*rho by ring]
+  apply abs_le.mpr
+  constructor <;> linarith
+
+/-- Any signed upper-sieve weights give this explicit finite estimate on the
+number of prime pairs. Both the main term and the endpoint error are explicit. -/
+theorem finite_upper_sieve (j a n : ℕ) {ι : Type*} (D : Finset ι) (m : ι → ℕ) (w : ι → ℚ)
+    (sq : ∀ d ∈ D, Squarefree (m d))
+    (major : ∀ i < n, (if (a+i).Prime ∧ (j*(a+i)+1).Prime then (1:ℚ) else 0) ≤
+       ∑ d ∈ D, if m d ∣ (a+i)*(j*(a+i)+1) then w d else 0) :
+    (((Finset.Ico a (a+n)).filter (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card : ℚ) ≤
+      ∑ d ∈ D, (w d * (n*(fun (j d : ℕ) => (((∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2 : ℕ)):ℕ):ℚ)) j (m d)/m d) + |w d| *(fun (j d : ℕ) => (((∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2 : ℕ)):ℕ):ℚ)) j (m d)) := by
+  let rootWeight := (fun (j d : ℕ) => (((∏ p ∈ d.primeFactors, (if p ∣ j then 1 else 2 : ℕ)):ℕ):ℚ))
+  let intervalCount := (fun (j d a n : ℕ) => ∑ i ∈ Finset.range n, if d ∣ (a+i)*(j*(a+i)+1) then 1 else (0:ℕ))
+  classical
+  have count : (((Finset.Ico a (a+n)).filter (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card : ℚ) =
+      ∑ i ∈ Finset.range n, if (a+i).Prime ∧ (j*(a+i)+1).Prime then (1:ℚ) else 0 := by
+    trans ∑ l ∈ Finset.Ico a (a+n), if l.Prime ∧ (j*l+1).Prime then (1:ℚ) else 0
+    · simp
+    rw [Finset.sum_Ico_eq_sum_range]
+    simp
+  rw [count]
+  apply le_trans (Finset.sum_le_sum (fun i hi => major i (Finset.mem_range.mp hi)))
+  rw [Finset.sum_comm]
+  apply Finset.sum_le_sum
+  intro d hd
+  have rem := interval_remainder j (m d) a n (sq d hd)
+  change |(intervalCount j (m d) a n:ℚ) - n*rootWeight j (m d)/m d| ≤ rootWeight j (m d) at rem
+  have est := mul_le_mul_of_nonneg_left rem (abs_nonneg (w d))
+  rw [← abs_mul] at est
+  have ub := (le_abs_self _).trans est
+  have eq : (∑ i ∈ Finset.range n, if m d ∣ (a+i)*(j*(a+i)+1) then w d else 0) =
+      w d * (intervalCount j (m d) a n : ℚ) := by
+    simp [intervalCount, ← Finset.sum_filter, mul_comm]
+  rw [eq]
+  linarith
+
+/-- Selberg's square majorizes all prime pairs on this interval. The weights
+are arbitrary rationals with w(1)=1 supported on small squarefree divisors. -/
+theorem square_sieve (j a n P : ℕ) (jp : 0 < j) (sP : Squarefree P)
+    (D : Finset ℕ) (w : ℕ → ℚ) (one : 1 ∈ D) (norm : w 1 = 1)
+    (support : ∀ d ∈ D, d ∣ P ∧ (d = 1 ∨ d < a)) :
+    (((Finset.Ico a (a+n)).filter (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card : ℚ)
+      ≤ (∑ v ∈ D ×ˢ D, let m := Nat.lcm v.1 v.2
+                       let c := w v.1 * w v.2
+                       let r : ℚ := ((∏ p ∈ m.primeFactors, (if p ∣ j then 1 else 2 : ℕ)) : ℕ)
+                       c * ((n:ℚ) * r / m) + |c| * r) := by
+  classical
+  apply finite_upper_sieve j a n (D ×ˢ D) (fun v => Nat.lcm v.1 v.2) (fun v => w v.1 * w v.2)
+  · intro v hv
+    obtain ⟨h₁,h₂⟩ := Finset.mem_product.mp hv
+    exact sP.squarefree_of_dvd (Nat.lcm_dvd (support _ h₁).1 (support _ h₂).1)
+  · intro i _
+    let F := (a+i)*(j*(a+i)+1)
+    let g := fun d : ℕ => if d ∣ F then w d else 0
+    have expand : (∑ v ∈ D ×ˢ D, if Nat.lcm v.1 v.2 ∣ F then w v.1 * w v.2 else 0) =
+        (∑ d ∈ D, g d)^2 := by
+      rw [Finset.sum_product, pow_two, Finset.sum_mul]
+      apply Finset.sum_congr rfl
+      intro d hd
+      rw [Finset.mul_sum]
+      apply Finset.sum_congr rfl
+      intro e he
+      by_cases h : d ∣ F <;> by_cases h' : e ∣ F <;> simp [g,Nat.lcm_dvd_iff,h,h']
+    rw [show (a+i)*(j*(a+i)+1) = F from rfl, expand]
+    split_ifs with primes
+    · have single : ∑ d ∈ D, g d = 1 := by
+        rw [Finset.sum_eq_single 1]
+        · simp [g,norm]
+        · intro d hd ne
+          have lt := (support d hd).2.resolve_left ne
+          have pos : 0 < d := Nat.pos_of_dvd_of_pos (support d hd).1 (Nat.pos_of_ne_zero sP.ne_zero)
+          have pf := Nat.minFac_prime ne
+          have le := Nat.minFac_le (n:=d) pos
+          have large : a+i ≤ j*(a+i)+1 := by nlinarith [Nat.mul_le_mul_right (a+i) (show 1 ≤ j by omega)]
+          have no : ¬ d ∣ F := by
+            intro dv
+            rcases pf.dvd_mul.mp ((Nat.minFac_dvd d).trans dv) with h | h
+            · rcases primes.1.eq_one_or_self_of_dvd _ h with e | e <;> have := pf.two_le <;> omega
+            · rcases primes.2.eq_one_or_self_of_dvd _ h with e | e <;> have := pf.two_le <;> omega
+          simp [g,no]
+        · exact fun h => False.elim (h one)
+      simp [single]
+    · exact sq_nonneg _
+
 /-- On a dyadic shell a counting estimate bounds every truncated reciprocal sum.
 The denominator (h+1)(h+2) makes the sum telescope exactly. -/
 theorem dyadic_mass (P : ℕ → Prop) [DecidablePred P] (C : ℕ)
@@ -669,9 +834,30 @@ theorem pair_mass (j C : ℕ)
   rw [←Finset.sum_filter]
   exact mass.trans (sub_le_self _ (by positivity))
 
+
+
+/-- The outstanding upper-sieve input is a bound on an explicit quadratic form.
+This statement involves only rational weights and divisibility, with no prime-pair count. -/
 def H1 : Prop := ∀ j : ℕ, j%6=4 → ∃ C : ℕ, ∀ h : ℕ,
+    ∃ (P : ℕ) (D : Finset ℕ) (w : ℕ → ℚ), Squarefree P ∧ 1 ∈ D ∧ w 1 = 1 ∧
+      (∀ d ∈ D, d ∣ P ∧ (d = 1 ∨ d < 2^h)) ∧
+      (∑ v ∈ D ×ˢ D, let m := Nat.lcm v.1 v.2
+                       let c := w v.1 * w v.2
+                       let r : ℚ := ((∏ p ∈ m.primeFactors, (if p ∣ j then 1 else 2 : ℕ)) : ℕ)
+                       c * (((2^h:ℕ):ℚ) * r / m) + |c| * r) * (((h+1)*(h+2):ℕ):ℚ) ≤ ((C*2^h:ℕ):ℚ)
+
+theorem shell_of_weights (weights : H1) : ∀ j : ℕ, j%6=4 → ∃ C : ℕ, ∀ h : ℕ,
     ((Finset.Ico (2^h) (2^(h+1))).filter
-      (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card * ((h+1)*(h+2)) ≤ C*2^h
+      (fun l : ℕ => l.Prime ∧ (j*l+1).Prime)).card * ((h+1)*(h+2)) ≤ C*2^h := by
+  intro j hj
+  obtain ⟨C,hC⟩ := weights j hj
+  refine ⟨C,fun h => ?_⟩
+  obtain ⟨P,D,w,sP,one,norm,supp,est⟩ := hC h
+  have sieve := square_sieve j (2^h) (2^h) P (by omega) sP D w one norm supp
+  rw [show 2^h+2^h = 2^(h+1) by rw [pow_succ]; omega] at sieve
+  have result := (mul_le_mul_of_nonneg_right sieve
+    (Nat.cast_nonneg (α:=ℚ) ((h+1)*(h+2)))).trans est
+  exact_mod_cast result
 
 def H2 : Prop := ∀ q : ℕ, q.Prime → 100000 < q → q%24=1 →
     (∀ j : ℕ, 0 < j → ¬(4*q^j+1).Prime) → ∃ B : ℕ, ∀ M : ℚ, ∃ A : Finset ℕ,
@@ -681,7 +867,8 @@ def H2 : Prop := ∀ q : ℕ, q.Prime → 100000 < q → q%24=1 →
         p ∣ (y^q+1)/(y+1)) ∧ M < ∑ l ∈ A, (1:ℚ)/l
 
 theorem main : H1 → H2 → OMA.R_Erdos1052_erdos_1052_R1_H2_R1_H1_R1_H2_R1_H2_R1_H1_R2_H2_R1_H1_R1_H1_R1_H2_R1.H2 := by
-  intro sieve supply q qp big qm nb
+  intro weights supply q qp big qm nb
+  have sieve := shell_of_weights weights
   obtain ⟨B,rich⟩ := supply q qp big qm nb
   classical
   let J := (Finset.range (B+1)).filter (fun j => j%6=4)

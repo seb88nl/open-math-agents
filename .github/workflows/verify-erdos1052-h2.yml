@@ -2,9 +2,6 @@ name: Verify Erdos1052 H2 prime-pair sieve
 on:
   push:
     branches: [verify-erdos1052-h2-seventh-powers]
-    paths:
-      - .github/workflows/verify-erdos1052-h2.yml
-      - reductions/Erdos1052.erdos_1052.R1.H2.R1.H1.R1.H2.R1.H2.R1.H1.R2.H2.R1.H1.R1.H1.R1.H2.R1.H2.R1.lean
 permissions:
   contents: read
 concurrency:
@@ -148,9 +145,15 @@ jobs:
         run: |
           set -euo pipefail
           cp "$GITHUB_WORKSPACE/inputs/$CANDIDATE" "$CANDIDATE"
-          test "$(git hash-object "$CANDIDATE")" = 9f996ccd5927ad2015296b086faea229825210f7
+          test "$(git hash-object "$CANDIDATE")" = 696cd7f63bfec926152c0db68dce54dfd8d414e8
           rc=0
           bash tools/check.sh "$CANDIDATE" verdict.json || rc=$?
           cat verdict.json | tee -a "$GITHUB_STEP_SUMMARY"
           test "$rc" = 0
           python3 -c 'import json; v=json.load(open("verdict.json")); assert v["verdict"]=="accepted" and not v["errors"], v'
+      - name: Preserve the unchanged checker verdict
+        if: always() && hashFiles('oma/verdict.json') != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: h2-interval-sieve-verdict
+          path: oma/verdict.json
